@@ -12,6 +12,19 @@
   "vulnerabilityAlerts": {
     "minimumReleaseAge": "3 days"
   },
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
+      "matchFileNames": [
+        ".github/workflows/release.yml",
+        ".github/workflows/nightly.yml"
+      ],
+      "automerge": false
+    }
+  ],
   "customManagers": [
     {
       "customType": "regex",
