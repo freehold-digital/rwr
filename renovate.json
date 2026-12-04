@@ -9,6 +9,7 @@
   "automerge": true,
   "platformAutomerge": true,
   "automergeType": "pr",
+  "postUpdateOptions": ["gomodTidy"],
   "vulnerabilityAlerts": {
     "minimumReleaseAge": "3 days"
   },
