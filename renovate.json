@@ -15,6 +15,12 @@
   },
   "packageRules": [
     {
+      "description": "tools/security is a tool-only module. go get records go.mod checksums; go mod tidy in that directory records the zip hashes gosec and govulncheck need.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["tools/security/go.mod"],
+      "postUpdateOptions": ["gomodTidy"]
+    },
+    {
       "matchUpdateTypes": ["major"],
       "automerge": false
     },
