@@ -11,7 +11,7 @@ node = "lts"
 pkl = "latest"
 hk = "latest"
 "npm:@fission-ai/openspec" = "latest"
-cue = "0.17.1" # pinned: the provider-export pipeline must be deterministic; renovate proposes bumps
+cue = "0.18.0" # pinned: the provider-export pipeline must be deterministic; renovate proposes bumps
 
 [env]
 HK_MISE = "1"
