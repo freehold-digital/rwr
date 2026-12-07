@@ -10,9 +10,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"charm.land/log/v2"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/vt"
 	"github.com/freehold-digital/rwr/internal/reporting"
 	"github.com/freehold-digital/rwr/internal/types"
 )
@@ -27,7 +27,7 @@ type popupPTY interface {
 type popupSize struct{ width, height int }
 type commandPopup struct {
 	req      reporting.TerminalReq
-	terminal *vt.SafeEmulator
+	terminal *cvt.SafeEmulator
 	input    chan tea.Msg
 	resize   chan popupSize
 	ctx      context.Context
@@ -49,7 +49,7 @@ func (m *Model) initCommand(req reporting.TerminalReq) tea.Cmd {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	size := m.commandSize()
-	p := &commandPopup{req: req, ctx: ctx, cancel: cancel, terminal: vt.NewSafeEmulator(size.width, size.height), input: make(chan tea.Msg, 256), resize: make(chan popupSize, 1)}
+	p := &commandPopup{req: req, ctx: ctx, cancel: cancel, terminal: cvt.NewSafeEmulator(size.width, size.height), input: make(chan tea.Msg, 256), resize: make(chan popupSize, 1)}
 	m.command = p
 	m.state = Prompting
 	m.pinned, m.cursor, m.scrollOffset = false, m.live, 0

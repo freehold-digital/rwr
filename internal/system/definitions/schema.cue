@@ -112,4 +112,4 @@ package providers
 }
 
 // providers is the exported value: one entry per definition file.
-providers: {[Name=string]: #Provider & {name: Name}}
+providers: {[string]~(Name, _): #Provider & {name: Name}}

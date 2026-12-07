@@ -152,6 +152,25 @@ CUE blueprints add constraints and composition. RWR evaluates CUE itself, so a
 `cue` binary is not required on the target machine. CUE imports are limited to
 its built-in standard library. Filesystem and network imports are refused.
 
+### CUE alias syntax
+
+RWR compiles CUE with the language version of the CUE library that it ships.
+CUE v0.18.0 refuses the old prefix alias syntax, so a blueprint that uses it
+stops with `old-style alias syntax (=) is not allowed`. Rewrite the aliases
+before you upgrade:
+
+| Old | New |
+|---|---|
+| `[Name=string]: ...` | `[string]~(Name, _): ...` |
+| `field: X={...}` | `field: {let X = __self, ...}` |
+
+Use `__self` rather than `self` in that rewrite. A struct with a field named
+`self` shadows the predeclared `self` identifier, and references such as `X.a`
+then resolve against that field. `__self` always refers to the struct itself.
+
+`cue fix --exp=aliasv2 FILE` rewrites a file automatically, but run it with
+CUE v0.17.1. CUE v0.18.0 cannot parse the old syntax to fix it.
+
 ## Check a tree before applying it
 
 Use the same sequence for new resources and later changes:
