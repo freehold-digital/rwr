@@ -166,7 +166,7 @@ jobs:
 
       # Same version the module depends on; `go run` needs no extra installer.
       - name: cue vet
-        run: go run cuelang.org/go/cmd/cue@v0.17.1 vet ./internal/system/definitions/
+        run: go run cuelang.org/go/cmd/cue@v0.18.0 vet ./internal/system/definitions/
 
 
   # golangci-lint gates every commit locally, through mise (`mise run lint`) and
