@@ -162,7 +162,11 @@ before you upgrade:
 | Old | New |
 |---|---|
 | `[Name=string]: ...` | `[string]~(Name, _): ...` |
-| `field: X={...}` | `field: {let X = self, ...}` |
+| `field: X={...}` | `field: {let X = __self, ...}` |
+
+Use `__self` rather than `self` in that rewrite. A struct with a field named
+`self` shadows the predeclared `self` identifier, and references such as `X.a`
+then resolve against that field. `__self` always refers to the struct itself.
 
 `cue fix --exp=aliasv2 FILE` rewrites a file automatically, but run it with
 CUE v0.17.1. CUE v0.18.0 cannot parse the old syntax to fix it.
