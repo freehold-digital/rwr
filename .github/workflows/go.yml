@@ -314,8 +314,8 @@ jobs:
           go-version: ">=1.27.2"
 
       # Scanner and analyzer dependencies are locked in tools/security/go.mod.
-      # go get records only go.mod checksums. go mod tidy -diff prints the
-      # missing zip hashes when go.sum is incomplete.
+      # go get can leave required zip hashes missing. go mod tidy -diff
+      # prints those lines when go.sum is incomplete.
       - name: Security tool module is tidy
         working-directory: tools/security
         run: go mod tidy -diff

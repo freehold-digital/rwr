@@ -14,8 +14,8 @@ version by minimal version selection (the highest version any dependency
 requires). Run `go list -m golang.org/x/tools` in this directory to see it.
 The go.sum locks the complete scanner dependency graph.
 Each selected module needs its zip hash and its go.mod hash. `go get`
-writes only the go.mod hash, and `go tool` refuses to build the scanners
-without the zip hash.
+can leave a required zip hash missing. `go tool` refuses to build the
+scanners without that hash.
 
 To update the scanners:
 
