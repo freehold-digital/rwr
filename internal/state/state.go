@@ -1,6 +1,6 @@
 // Package state is rwr's run journal: one append-only event log. Every line
 // of <configdir>/state/journal.jsonl is a self-contained JSON event (a run
-// starting, a unit applied, a run finishing, a reversal). Appends are O(1),
+// starting, a unit applied, a run finishing). Appends are O(1),
 // a crash loses at most a partial last line, and nothing is ever rewritten
 // or mutated. Blueprints stay the source of desired state; the journal is
 // evidence of what happened.
@@ -26,7 +26,9 @@ const Version = 2
 //   - "run":     ID, Started, Location
 //   - "apply":   Run, Entry fields
 //   - "finish":  Run, Finished
-//   - "reverse": Run (the reversing run), Processor, Identity (the target)
+//   - "reverse": Run (the reversing run), Processor, Identity (the target).
+//     Read only: `rwr uninstall` wrote these before v0.8.0. Nothing writes
+//     them now, but existing journals hold them and the fold still honors them.
 type Event struct {
 	V    int    `json:"v"`
 	Kind string `json:"kind"`
@@ -43,7 +45,6 @@ type Event struct {
 	Detail    string            `json:"detail,omitempty"`
 	Outcome   string            `json:"outcome,omitempty"`
 	OK        bool              `json:"ok,omitempty"`
-	Elevated  bool              `json:"elevated,omitempty"`
 }
 
 // Entry is one applied unit as consumers see it after folding the log.
@@ -55,7 +56,6 @@ type Entry struct {
 	Detail    string
 	Outcome   string
 	OK        bool
-	Elevated  bool
 	Reversed  bool
 }
 
@@ -116,16 +116,8 @@ func (w *Writer) Append(entry Entry) {
 	w.append(Event{
 		V: Version, Kind: "apply", Run: w.run,
 		Processor: entry.Processor, Action: entry.Action, Identity: entry.Identity,
-		Detail: entry.Detail, Outcome: entry.Outcome, OK: entry.OK, Elevated: entry.Elevated,
+		Detail: entry.Detail, Outcome: entry.Outcome, OK: entry.OK,
 	})
-}
-
-// Reverse records that this run reversed a previously applied unit.
-func (w *Writer) Reverse(processor string, identity map[string]string) {
-	if w == nil {
-		return
-	}
-	w.append(Event{V: Version, Kind: "reverse", Run: w.run, Processor: processor, Identity: identity})
 }
 
 // Finalize appends the finish event and closes the journal.

@@ -1,10 +1,13 @@
 # Run records
 
-Every real run (`rwr all`, `rwr run <processor>`) leaves a record of what it
-applied. The record is one JSON file per run under `<configdir>/state/runs/`,
-plus a `latest` file naming the newest one. Dry runs write nothing.
+Every real run (`rwr all`, `rwr run <processor>`) adds what it applied to an
+append-only journal under `<configdir>/state/`. Dry runs write nothing.
 
-The record is evidence, not desired state. Blueprints define the desired machine state. `rwr status` uses the record to recognize files RWR wrote. `rwr uninstall` uses it to reverse recorded changes.
+The record is evidence, not desired state. Blueprints define the desired machine
+state. `rwr status` and `rwr diff` use the record to recognize what RWR applied.
+The record is not an undo log: RWR does not reverse changes from it. To remove
+something, declare it in a blueprint (`action: delete` for files, directories
+and services, `action: remove` for packages and fonts) and run `rwr all`.
 
 ## Format
 
@@ -25,8 +28,10 @@ a self-contained JSON event. Nothing is ever rewritten or mutated.
   `provider` + `name` for packages, `dest` + `sha256` for files and
   templates, `dest` for directories, `target` for git checkouts, `dir` for
   fonts.
-- `rwr uninstall` appends `reverse` events. Readers fold them over the
-  applies. History is never edited.
+- `reverse` events were written by the `uninstall` command, which was
+  removed in v0.8.0. Nothing writes them now. Readers still fold existing ones over the
+  applies, so a resource an earlier uninstall removed does not show up as
+  `stale`. History is never edited.
 - The journal is user-only (`0600`, directory `0700`). Legacy v1 per-run
   record files under `state/runs/` are still read and folded in.
 
@@ -41,11 +46,3 @@ Read-only, never elevates, exits 1 on drift. Classes per item:
 | `modified` | found, but content differs from the recorded apply |
 | `unknown` | Not queryable: scripts, configuration, users, SSH keys, repositories, or a provider without a usable list operation |
 | `stale` | recorded by a past run, no longer in the tree |
-
-## `rwr uninstall`
-
-Uninstall reads the run record, never the blueprint tree. Without a record, it refuses to run. Before confirmation, it lists non-reversible changes: scripts, configuration writes, users, uploaded SSH keys, and repositories.
-
-Removal runs in reverse apply order. RWR checks file hashes and Git checkout cleanliness. It skips modified content and lists it. Failures do not stop removal, but they produce a non-zero exit code. Failed changes remain unreversed so a rerun can retry them.
-
-`--yes` skips confirmation. `--dry-run` prints the plan without changing anything.
