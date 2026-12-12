@@ -1,6 +1,7 @@
 package state
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,6 +32,43 @@ func finalize(t *testing.T, w *Writer) {
 	if err := w.Finalize(); err != nil {
 		t.Fatalf("finalizing the journal: %v", err)
 	}
+}
+
+// appendReverse writes a reverse event the way rwr did before v0.8.0, when
+// `rwr uninstall` existed. rwr no longer writes them, but journals on existing
+// machines still hold them, and the fold must keep honoring them.
+func appendReverse(t *testing.T, dir, processor string, identity map[string]string) {
+	t.Helper()
+	line, err := json.Marshal(Event{V: Version, Kind: "reverse", Run: "legacy-uninstall", Processor: processor, Identity: identity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(JournalPath(dir), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("opening the journal: %v", err)
+	}
+	if _, err := file.Write(append(line, '\n')); err != nil {
+		t.Fatalf("writing the reverse event: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// live is the folded journal minus what a recorded reversal cancelled.
+func live(t *testing.T, dir string) []Entry {
+	t.Helper()
+	all, err := Applies(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []Entry
+	for _, entry := range all {
+		if !entry.Reversed {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 func TestJournal_Lifecycle(t *testing.T) {
@@ -81,7 +119,6 @@ func TestJournal_DryRunWritesNothing(t *testing.T) {
 		t.Fatalf("dry run: writer=%v err=%v", w, err)
 	}
 	w.Append(Entry{Processor: "packages"}) // nil-safe
-	w.Reverse("packages", nil)
 	if err := w.Finalize(); err != nil {
 		t.Fatal(err)
 	}
@@ -90,8 +127,8 @@ func TestJournal_DryRunWritesNothing(t *testing.T) {
 	}
 }
 
-// A reversal is an appended event; the reversed apply folds out of
-// Unreversed and stays visible in Applies.
+// A recorded reversal marks the apply it follows as reversed; the entry stays
+// visible in Applies.
 func TestJournal_ReversalIsAnEvent(t *testing.T) {
 	t.Parallel()
 
@@ -101,14 +138,9 @@ func TestJournal_ReversalIsAnEvent(t *testing.T) {
 	w.Append(Entry{Processor: "files", Action: "create", OK: true, Outcome: "ok", Identity: identity})
 	finalize(t, w)
 
-	u := newWriter(t, dir, "")
-	u.Reverse("files", identity)
-	finalize(t, u)
+	appendReverse(t, dir, "files", identity)
 
-	unreversed, err := Unreversed(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	unreversed := live(t, dir)
 	if len(unreversed) != 0 {
 		t.Fatalf("unreversed = %+v", unreversed)
 	}
@@ -173,10 +205,7 @@ func TestLegacyV1RecordsFoldIn(t *testing.T) {
 	if len(applies) != 2 {
 		t.Fatalf("applies = %+v", applies)
 	}
-	unreversed, err := Unreversed(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	unreversed := live(t, dir)
 	if len(unreversed) != 1 || unreversed[0].Identity["name"] != "git" {
 		t.Fatalf("unreversed = %+v", unreversed)
 	}
@@ -217,7 +246,7 @@ func TestJournal_FileReapplyWithNewContentFoldsToOneEntry(t *testing.T) {
 	}
 }
 
-// Reversal has to match across a content change too: uninstall records the
+// Reversal has to match across a content change too: uninstall recorded the
 // identity it saw, and a re-apply before that reversal must not leave a
 // stale-hashed twin behind that looks unreversed.
 func TestJournal_ReversalMatchesAcrossAContentChange(t *testing.T) {
@@ -231,15 +260,9 @@ func TestJournal_ReversalMatchesAcrossAContentChange(t *testing.T) {
 		Identity: map[string]string{"name": "rc", "dest": "/tmp/rc", "sha256": "bbb"}})
 	finalize(t, w)
 
-	u := newWriter(t, dir, "")
-	// uninstall reverses what it read: the latest identity, hash included.
-	u.Reverse("files", map[string]string{"name": "rc", "dest": "/tmp/rc", "sha256": "bbb"})
-	finalize(t, u)
+	appendReverse(t, dir, "files", map[string]string{"name": "rc", "dest": "/tmp/rc", "sha256": "bbb"})
 
-	unreversed, err := Unreversed(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	unreversed := live(t, dir)
 	if len(unreversed) != 0 {
 		t.Fatalf("unreversed = %+v, want nothing left to reverse", unreversed)
 	}
@@ -287,23 +310,18 @@ func TestJournal_ReapplyAfterReversalIsLiveAgain(t *testing.T) {
 	w.Append(Entry{Processor: "files", Action: "create", OK: true, Outcome: "ok", Identity: identity})
 	finalize(t, w)
 
-	u := newWriter(t, dir, "")
-	u.Reverse("files", identity)
-	finalize(t, u)
+	appendReverse(t, dir, "files", identity)
 
 	again := newWriter(t, dir, "tree")
 	again.Append(Entry{Processor: "files", Action: "create", OK: true, Outcome: "ok",
 		Identity: map[string]string{"name": "rc", "dest": "/tmp/rc", "sha256": "bbb"}})
 	finalize(t, again)
 
-	live, err := Unreversed(dir)
-	if err != nil {
-		t.Fatal(err)
+	kept := live(t, dir)
+	if len(kept) != 1 {
+		t.Fatalf("the re-applied file is hidden by the earlier reversal: %+v", kept)
 	}
-	if len(live) != 1 {
-		t.Fatalf("the re-applied file is hidden by the earlier reversal: %+v", live)
-	}
-	if got := live[0].Identity["sha256"]; got != "bbb" {
+	if got := kept[0].Identity["sha256"]; got != "bbb" {
 		t.Errorf("sha256 = %q, want the re-applied content", got)
 	}
 }
@@ -321,20 +339,15 @@ func TestJournal_ReapplyAfterReversalIsLiveAgainForPackages(t *testing.T) {
 	w.Append(Entry{Processor: "packages", Action: "install", OK: true, Outcome: "ok", Identity: identity})
 	finalize(t, w)
 
-	u := newWriter(t, dir, "")
-	u.Reverse("packages", identity)
-	finalize(t, u)
+	appendReverse(t, dir, "packages", identity)
 
 	again := newWriter(t, dir, "tree")
 	again.Append(Entry{Processor: "packages", Action: "install", OK: true, Outcome: "ok", Identity: identity})
 	finalize(t, again)
 
-	live, err := Unreversed(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(live) != 1 {
-		t.Fatalf("the reinstalled package is hidden by the earlier reversal: %+v", live)
+	kept := live(t, dir)
+	if len(kept) != 1 {
+		t.Fatalf("the reinstalled package is hidden by the earlier reversal: %+v", kept)
 	}
 }
 
@@ -352,16 +365,11 @@ func TestJournal_ReversalAfterTheLastApplyStillCancelsIt(t *testing.T) {
 	w.Append(Entry{Processor: "packages", Action: "install", OK: true, Outcome: "ok", Identity: identity})
 	finalize(t, w)
 
-	u := newWriter(t, dir, "")
-	u.Reverse("packages", identity)
-	finalize(t, u)
+	appendReverse(t, dir, "packages", identity)
 
-	live, err := Unreversed(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(live) != 0 {
-		t.Fatalf("a reversal after the last apply did not cancel it: %+v", live)
+	kept := live(t, dir)
+	if len(kept) != 0 {
+		t.Fatalf("a reversal after the last apply did not cancel it: %+v", kept)
 	}
 }
 
@@ -427,5 +435,29 @@ func TestKey_IsStableAcrossCalls(t *testing.T) {
 	changed := map[string]string{"name": "rc", "dest": "/tmp/rc", "provider": "", "sha256": "bbb"}
 	if Key("files", changed) != first {
 		t.Error("a content change altered the identity key")
+	}
+}
+
+// Journals written before v0.8.0 can carry "elevated" on apply lines. The
+// field is gone, and those lines must still fold in as applies.
+func TestJournal_OldElevatedFieldStillParses(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	journal := JournalPath(dir)
+	if err := os.MkdirAll(filepath.Dir(journal), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"v":2,"kind":"apply","run":"r1","processor":"packages","action":"install","identity":{"name":"git","provider":"pacman"},"outcome":"ok","ok":true,"elevated":true}` + "\n"
+	if err := os.WriteFile(journal, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	applies, err := Applies(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applies) != 1 || applies[0].Identity["name"] != "git" {
+		t.Fatalf("applies = %+v, want the elevated apply folded in", applies)
 	}
 }

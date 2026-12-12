@@ -12,7 +12,8 @@ import (
 
 // Applies folds the journal into applied entries: OK applies only, the
 // latest per identity (a re-apply wins), with Reversed computed from
-// reverse events. Legacy v1 per-run record files are folded in first, so
+// reverse events (written by `rwr uninstall` before v0.8.0; nothing writes
+// them now, but existing journals still hold them). Legacy v1 per-run record files are folded in first, so
 // history recorded before the event log survives it.
 func Applies(configDir string) ([]Entry, error) {
 	var entries []Entry
@@ -60,7 +61,7 @@ func Applies(configDir string) ([]Entry, error) {
 					entries = append(entries, Entry{
 						Run: event.Run, Processor: event.Processor, Action: event.Action,
 						Identity: event.Identity, Detail: event.Detail,
-						Outcome: event.Outcome, OK: event.OK, Elevated: event.Elevated,
+						Outcome: event.Outcome, OK: event.OK,
 					})
 					applyPos = append(applyPos, position)
 				}
@@ -100,21 +101,6 @@ func Applies(configDir string) ([]Entry, error) {
 		folded = append(folded, entry)
 	}
 	return folded, nil
-}
-
-// Unreversed is Applies minus what uninstall runs have reversed.
-func Unreversed(configDir string) ([]Entry, error) {
-	all, err := Applies(configDir)
-	if err != nil {
-		return nil, err
-	}
-	kept := make([]Entry, 0, len(all))
-	for _, entry := range all {
-		if !entry.Reversed {
-			kept = append(kept, entry)
-		}
-	}
-	return kept, nil
 }
 
 // guardKeys are identity entries that describe the state a unit was left in
@@ -194,7 +180,6 @@ func legacyEntries(configDir string) ([]Entry, error) {
 		Detail    string            `json:"detail"`
 		Outcome   string            `json:"outcome"`
 		OK        bool              `json:"ok"`
-		Elevated  bool              `json:"elevated"`
 		Reversed  bool              `json:"reversed"`
 	}
 	type v1Record struct {
@@ -227,7 +212,7 @@ func legacyEntries(configDir string) ([]Entry, error) {
 			entries = append(entries, Entry{
 				Run: record.ID, Processor: e.Processor, Action: e.Action,
 				Identity: e.Identity, Detail: e.Detail, Outcome: e.Outcome,
-				OK: e.OK, Elevated: e.Elevated, Reversed: e.Reversed,
+				OK: e.OK, Reversed: e.Reversed,
 			})
 		}
 	}
