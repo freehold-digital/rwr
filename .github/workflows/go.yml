@@ -29,7 +29,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ">=1.27.2"
+          go-version: ">=1.27.5"
 
       - name: Build
         run: go build -v ./...
@@ -100,7 +100,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ">=1.27.2"
+          go-version: ">=1.27.5"
 
       - name: Build every release target
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
@@ -131,7 +131,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ">=1.27.2"
+          go-version: ">=1.27.5"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -162,7 +162,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ">=1.27.2"
+          go-version: ">=1.27.5"
 
       # Same version the module depends on; `go run` needs no extra installer.
       - name: cue vet
@@ -180,7 +180,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ">=1.27.2"
+          go-version: ">=1.27.5"
 
       # Reads .golangci.yml from the repo root, so this runs the same rules as
       # `golangci-lint run` locally - there is no second copy of the config to drift.
@@ -245,7 +245,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ">=1.27.2"
+          go-version: ">=1.27.5"
 
       # Asserts every example parses in its declared format, resolves without
       # referencing a template variable that does not exist, decodes strictly
@@ -311,7 +311,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ">=1.27.2"
+          go-version: ">=1.27.5"
 
       # Scanner and analyzer dependencies are locked in tools/security/go.mod.
       # go get can leave required zip hashes missing. go mod tidy -diff
