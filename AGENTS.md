@@ -32,7 +32,8 @@ env `COVERAGE_THRESHOLD`, ratchets only upward; baseline recorded in
 Git hooks come from hk (`hk.pkl`), installed by mise postinstall: pre-commit
 (fmt/vet/lint, auto-fix), pre-push (`go test -race ./...`, govulncheck, gosec).
 
-There is no Makefile; `mise.toml` is the task list. `go` directive is 1.27.x;
+CI reads the Go version from `go.mod` (`go-version-file`), so bump the `go`
+directive to pick up standard-library security fixes.
 CI uses `>=1.27.2`.
 
 ## Repository layout
