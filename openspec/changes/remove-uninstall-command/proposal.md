@@ -32,8 +32,10 @@ does not fit that design, so this change removes it instead of fixing it.
   `rwr status` does not start listing previously uninstalled resources as
   stale.
 - Keep the blueprint actions that remove things unchanged: `action: delete` for
-  files, directories, and services, and `action: remove` for packages and
-  fonts. They are how a blueprint removes things.
+  files and directories, `action: remove` for packages and fonts, and
+  `action: stop` or `action: disable` for services. A service `action: delete`
+  removes the service definition named in its `file` field. These actions are
+  how a blueprint removes things.
 - Remove uninstall from the README, `docs/state.md`,
   `docs/cli/command-and-flags.md`, `docs/blueprints/omarchy.md`, and
   `AGENTS.md`.

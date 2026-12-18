@@ -68,6 +68,8 @@ correct undo needs provenance and prior state that rwr does not record and, as a
 provisioning tool for fresh machines, does not need.
 
 **Migration**: `rwr uninstall` no longer exists. To remove something, declare it
-in a blueprint: `action: delete` for files, directories, and services, and
-`action: remove` for packages and fonts, then run `rwr all`. To see what rwr
-applied, use `rwr status`.
+in a blueprint and run `rwr all`: `action: delete` for files and directories,
+`action: remove` for packages and fonts, and `action: stop` or
+`action: disable` to shut a service down. A service `action: delete` removes
+the service definition named in its `file` field. To see what rwr applied, use
+`rwr status`.

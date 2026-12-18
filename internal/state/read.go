@@ -12,9 +12,9 @@ import (
 
 // Applies folds the journal into applied entries: OK applies only, the
 // latest per identity (a re-apply wins), with Reversed computed from
-// reverse events (written by `rwr uninstall` before v0.8.0; nothing writes
-// them now, but existing journals still hold them). Legacy v1 per-run record files are folded in first, so
-// history recorded before the event log survives it.
+// reverse events. Only `rwr uninstall` wrote those, before v0.8.0, but
+// existing journals still hold them. Legacy v1 per-run record files are
+// folded in first, so history recorded before the event log survives it.
 func Applies(configDir string) ([]Entry, error) {
 	var entries []Entry
 	// applyPos[i] is the journal position of entries[i]. The log is append

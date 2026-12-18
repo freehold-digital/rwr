@@ -12,8 +12,10 @@ import (
 func TestUninstallCommandIsGone(t *testing.T) {
 	t.Parallel()
 
+	// Config loading runs before the command is rejected and creates the config
+	// directory, so point it at a temporary one instead of ~/.config/rwr.
 	root := NewRootCmd(NewAppConfig())
-	root.SetArgs([]string{"uninstall"})
+	root.SetArgs([]string{"--config", t.TempDir(), "uninstall"})
 	root.SetOut(io.Discard)
 	root.SetErr(io.Discard)
 

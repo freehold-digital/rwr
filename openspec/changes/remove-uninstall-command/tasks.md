@@ -3,7 +3,7 @@
 ## 1. Guard the behavior that stays
 
 - [x] 1.1 Add a test in `internal/status/status_test.go`: a journal with a file apply followed by a `reverse` event for the same identity, and a plan that no longer declares the file, yields no stale row. A second case (apply, reverse, apply) yields a stale row. Verify: `go test ./internal/status/ -run Reversal` passes, and fails if the `!entry.Reversed` filter in `Rows` is removed.
-- [x] 1.2 Rewrite the five `internal/state/state_test.go` reversal tests (`TestJournal_ReversalIsAnEvent`, `_ReversalMatchesAcrossAContentChange`, `_ReapplyAfterReversalIsLiveAgain`, `_ReapplyAfterReversalIsLiveAgainForPackages`, `_ReversalAfterTheLastApplyStillCancelsIt`) to write `reverse` events as raw JSONL lines through a small test helper instead of `Writer.Reverse`, and replace `Unreversed` assertions with checks on `Applies(...)[i].Reversed`. Verify: `go test ./internal/state/` passes before any production code is removed.
+- [x] 1.2 Rewrite the five `internal/state/state_test.go` reversal tests (`TestJournal_ReversalIsAnEvent`, `_ReversalMatchesAcrossAContentChange`, `_ReapplyAfterReversalIsLiveAgain`, `_ReapplyAfterReversalIsLiveAgainForPackages`, `_ReversalAfterTheLastApplyStillCancelsIt`) to write `reverse` events as raw JSONL lines through a small test helper instead of `Writer.Reverse`, and replace `Unreversed` assertions with a `live` test helper that filters `Applies(...)` on `!Reversed`. Verify: `go test ./internal/state/` passes before any production code is removed.
 
 ## 2. Remove the command
 

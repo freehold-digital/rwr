@@ -6,8 +6,10 @@ append-only journal under `<configdir>/state/`. Dry runs write nothing.
 The record is evidence, not desired state. Blueprints define the desired machine
 state. `rwr status` and `rwr diff` use the record to recognize what RWR applied.
 The record is not an undo log: RWR does not reverse changes from it. To remove
-something, declare it in a blueprint (`action: delete` for files, directories
-and services, `action: remove` for packages and fonts) and run `rwr all`.
+something, declare it in a blueprint and run `rwr all`: `action: delete` for
+files and directories, `action: remove` for packages and fonts, and
+`action: stop` or `action: disable` to shut a service down. A service
+`action: delete` removes the service definition named in its `file` field.
 
 ## Format
 
@@ -28,10 +30,10 @@ a self-contained JSON event. Nothing is ever rewritten or mutated.
   `provider` + `name` for packages, `dest` + `sha256` for files and
   templates, `dest` for directories, `target` for git checkouts, `dir` for
   fonts.
-- `reverse` events were written by the `uninstall` command, which was
-  removed in v0.8.0. Nothing writes them now. Readers still fold existing ones over the
-  applies, so a resource an earlier uninstall removed does not show up as
-  `stale`. History is never edited.
+- Before v0.8.0, the `uninstall` command wrote `reverse` events. RWR no
+  longer writes them. Readers still fold existing ones over the applies, so a
+  resource that an earlier uninstall removed does not show up as `stale`.
+  History is never edited.
 - The journal is user-only (`0600`, directory `0700`). Legacy v1 per-run
   record files under `state/runs/` are still read and folded in.
 
