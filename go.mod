@@ -8,7 +8,7 @@ require (
 	charm.land/huh/v2 v2.0.3
 	charm.land/lipgloss/v2 v2.1.1
 	charm.land/log/v2 v2.0.1
-	cuelang.org/go v0.18.0
+	cuelang.org/go v0.18.1
 	github.com/BurntSushi/toml v1.6.0
 	github.com/catppuccin/go v0.3.0
 	github.com/charmbracelet/harmonica v0.2.0
