@@ -297,6 +297,12 @@ func (m *Model) viewStrip() string {
 // full row either way.
 func (m *Model) viewCollapsed() []string {
 	var lines []string
+	m.liveRow = -1
+	defer func() {
+		if m.liveRow < 0 {
+			m.liveRow = len(lines) // nothing running: older rows go first
+		}
+	}()
 	var done []string
 	var doneDur time.Duration
 	for i, proc := range m.procs {
@@ -331,6 +337,7 @@ func (m *Model) viewCollapsed() []string {
 			}
 		case ProcRunning:
 			if m.expanded {
+				m.liveRow = len(lines)
 				lines = append(lines, row(style(m.theme.Muted).Render(time.Since(proc.Started).Round(time.Second).String())))
 				// Provider lanes nest under their processor's checklist row:
 				//   ⠧ packages        12s
@@ -775,7 +782,8 @@ const minPanelHeight = 6
 
 // fitChecklist drops checklist rows until the smallest log panel fits, so the
 // log's newest lines never fall off the screen. Pending rows at the end go
-// first, then the oldest rows; the running section stays.
+// first, then the rows above the running section, then its last lanes. The
+// running section's own row stays.
 func (m *Model) fitChecklist(lines []string) []string {
 	excess := len(lines) - max(0, m.height-4-minPanelHeight)
 	if excess <= 0 {
@@ -789,7 +797,11 @@ func (m *Model) fitChecklist(lines []string) []string {
 	}
 	drop := min(excess, pending, len(lines))
 	lines = lines[:len(lines)-drop]
-	return lines[min(excess-drop, len(lines)):]
+	excess -= drop
+	above := min(excess, max(0, m.liveRow), len(lines))
+	lines = lines[above:]
+	excess -= above
+	return lines[:len(lines)-min(excess, max(0, len(lines)-1))]
 }
 
 // viewSummary: tabs per processor plus a failures tab, first and selected by

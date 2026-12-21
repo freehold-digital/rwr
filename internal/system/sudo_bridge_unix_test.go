@@ -20,6 +20,7 @@ import (
 // fakeSudo is a sudo whose record is the file $RWR_TEST_TICKET. Like the real
 // one, -n fails when the record is missing.
 const fakeSudo = `#!/bin/sh
+if [ "$1" = -k ]; then rm -f "$RWR_TEST_TICKET"; shift; [ $# -eq 0 ] && exit 0; fi
 [ "$1" = -n ] || { echo "would prompt" >&2; exit 90; }
 [ -e "$RWR_TEST_TICKET" ] || { echo "sudo: a password is required" >&2; exit 1; }
 shift
@@ -162,6 +163,8 @@ func TestSudoWrapperReadsFlagsAsSudoDoes(t *testing.T) {
 		// Here -n is a value or belongs to the command.
 		"true -n": 1, "-- true -n": 1, "-u root true -n": 1, "-uneon true": 1,
 		"-p -n true": 1, "-E true": 1, "--user root true": 1,
+		// -k with a command ignores the record, so it must ask in the popup.
+		"-k true": 1, "-kE true": 1, "--reset-timestamp true": 1, "-kn true": 0, "-k": 0, "-k -H": 0, "-kv": 1, "-k -- true": 1,
 	} {
 		_ = os.Remove(ticket)
 		asked.Store(0)
@@ -199,6 +202,31 @@ func TestSudoTimerIsRenewedAfterSlowAuthentication(t *testing.T) {
 	}
 	if renewed.Load() == 0 {
 		t.Fatal("the timer was never renewed")
+	}
+}
+
+// "sudo -k" in a script ends sudo's record, so the next command must ask
+// again instead of trusting what RWR saw earlier.
+func TestSudoResetInAScriptMakesTheNextCommandAsk(t *testing.T) {
+	ticket := installFakeSudo(t)
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	var asked atomic.Int32
+	defer SetSudoAuthenticateForTest(grantTicket(t, ticket, &asked))()
+	run := func(cmd types.Command) {
+		t.Helper()
+		if _, err := runCommandOutput(cmd, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(types.Command{Exec: "true", Elevated: true})
+	run(types.Command{Exec: "sh", Args: []string{"-c", "sudo -k"}, MayEscalate: true})
+	if _, err := os.Stat(ticket); !os.IsNotExist(err) {
+		t.Fatal("sudo -k did not reach sudo")
+	}
+	run(types.Command{Exec: "true", Elevated: true})
+	if got := asked.Load(); got != 2 {
+		t.Fatalf("asked %d times, want 2", got)
 	}
 }
 

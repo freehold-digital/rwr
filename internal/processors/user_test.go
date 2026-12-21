@@ -123,6 +123,28 @@ func TestAccountAndServiceCommandsStayCapturedByDefault(t *testing.T) {
 	}
 }
 
+// A restart is a stop and a start; both keep the entry's interactive setting.
+func TestServiceRestartKeepsInteractive(t *testing.T) {
+	yes := true
+	for name, restart := range map[string]func(types.Service) error{
+		"macos":   func(s types.Service) error { return processMacOSService(s, &types.OSInfo{}, newTestInitConfig()) },
+		"windows": func(s types.Service) error { return processWindowsService(s, &types.OSInfo{}, newTestInitConfig()) },
+	} {
+		rec := platform(t, "linux", true, false, "")
+		if err := restart(types.Service{Name: "svc", Action: "restart", Interactive: &yes}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(rec.Calls) != 2 {
+			t.Fatalf("%s: %d commands, want stop and start", name, len(rec.Calls))
+		}
+		for _, call := range rec.Calls {
+			if !call.Interactive {
+				t.Errorf("%s: %v lost interactive", name, call.Args)
+			}
+		}
+	}
+}
+
 func argvs(rec *exectest.Recorder) [][]string {
 	out := make([][]string, 0, len(rec.Calls))
 	for _, c := range rec.Calls {

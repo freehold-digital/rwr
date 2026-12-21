@@ -61,28 +61,54 @@ func sudoAuthClient() error {
 // sudo with -n, which can use the record but never prompt out of sight.
 // Calls that manage authentication themselves pass straight through.
 const sudoWrapper = `#!/bin/sh
-skip=
+# Copy the arguments, dropping -k: "sudo -k cmd" would ignore the record and
+# prompt out of sight, so the wrapper resets the record and asks in the popup.
+skip= opts=1 reset= direct= act= n=$#
 for arg do
-  if [ -n "$skip" ]; then skip=; continue; fi
-  case "$arg" in
-    --) break ;;
-    --non-interactive|--stdin|--askpass|--reset-timestamp|--remove-timestamp|--version|--help) exec @sudo@ "$@" ;;
-    --user|--group|--prompt|--close-from|--chdir|--chroot|--host|--role|--type|--command-timeout|--other-user|--login-class|--auth-type) skip=1 ;;
-    --*) ;;
-    -?*)
-      flags=${arg#-}
-      while [ -n "$flags" ]; do
-        rest=${flags#?}
-        case "${flags%"$rest"}" in
-          [nSAkKVh]) exec @sudo@ "$@" ;;
-          [ugpCDRTUrtac]) [ -n "$rest" ] || skip=1; break ;;
-        esac
-        flags=$rest
-      done ;;
-    [A-Za-z_]*=*) ;;
-    *) break ;;
-  esac
+  if [ -n "$opts" ]; then
+    if [ -n "$skip" ]; then
+      skip=
+    else
+      case "$arg" in
+        --) opts= ;;
+        --validate|--list|--edit|--shell|--login) act=1 ;;
+        --non-interactive|--stdin|--askpass|--remove-timestamp|--version|--help) direct=1 ;;
+        --reset-timestamp) reset=1; continue ;;
+        --user|--group|--prompt|--close-from|--chdir|--chroot|--host|--role|--type|--command-timeout|--other-user|--login-class|--auth-type) skip=1 ;;
+        --*) ;;
+        -?*)
+          flags=${arg#-} kept=
+          while [ -n "$flags" ]; do
+            rest=${flags#?} flag=${flags%"${flags#?}"}
+            case "$flag" in
+              k) reset=1; flags=$rest; continue ;;
+              [nSAKVh]) direct=1 ;;
+              [vlesi]) act=1 ;;
+              [ugpCDRTUrtac]) kept=$kept$flags; [ -n "$rest" ] || skip=1; break ;;
+            esac
+            kept=$kept$flag flags=$rest
+          done
+          [ -n "$kept" ] || continue
+          arg=-$kept ;;
+        [A-Za-z_]*=*) ;;
+        *) opts= act=1 ;;
+      esac
+    fi
+  else
+    act=1
+  fi
+  set -- "$@" "$arg"
 done
+shift $n
+if [ -n "$direct" ]; then
+  [ -n "$reset" ] && set -- -k "$@"
+  exec @sudo@ "$@"
+fi
+if [ -n "$reset" ]; then
+  # Only resetting asks nothing, so it needs no popup.
+  [ -z "$act" ] && exec @sudo@ -k "$@"
+  @sudo@ -k </dev/null >/dev/null 2>&1
+fi
 @sudo@ -n -v </dev/null >/dev/null 2>&1 || @rwr@ ` + sudoAuthInvocation + ` </dev/null
 exec @sudo@ -n "$@"
 `
@@ -168,6 +194,8 @@ func installSudoBridge(command *exec.Cmd, spec types.Command) (*sudoBridge, erro
 			closeBridgeResource(listener)
 			<-acceptDone
 			handlers.Wait()
+			// The command may have run sudo -k, so the next command checks again.
+			forgetSudoProbe()
 			removeBridgeDirectory(dir)
 		})
 	}

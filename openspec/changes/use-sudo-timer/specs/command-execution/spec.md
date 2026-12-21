@@ -62,7 +62,9 @@ SHALL NOT prompt.
 The check SHALL use the active run context and a bounded timeout. Cancelling the
 run SHALL cancel an in-flight check immediately. RWR SHALL cache both a warm and
 a cold result for one minute so a stalled policy backend cannot impose its full
-timeout once per package. A cached cold result SHALL NOT be treated as warm.
+timeout once per package. A cached cold result SHALL NOT be treated as warm. A
+command that may call sudo itself SHALL clear the cached result when it ends,
+because it may have reset sudo's timer.
 
 Command stdin SHALL never carry authentication input.
 

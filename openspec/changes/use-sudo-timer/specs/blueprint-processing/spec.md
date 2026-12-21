@@ -16,7 +16,7 @@ and the reverse.
 
 - **WHEN** `--interactive` is on and an entry declares `interactive: false`
 - **THEN** that entry runs without prompting
-- **AND** other entries still prompt
+- **AND** other entries that follow the flag still prompt
 
 #### Scenario: An entry with no setting
 

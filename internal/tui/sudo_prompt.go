@@ -2,6 +2,7 @@ package tui
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -30,6 +31,9 @@ var sudoMethods = []sudoMethod{
 	{"🔑", "[password]", "Password", "Typing is hidden · Enter submit", []string{"password", "passphrase"}},
 }
 
+// sudoPasswordPrompt matches sudo's prompt and the PAM password prompt.
+var sudoPasswordPrompt = regexp.MustCompile(`(^|\] )password( for [^:]*)?:\s*$`)
+
 var sudoUnknown = sudoMethod{icon: "🔒", ascii: "[sudo]", title: "Authentication", hint: "Answer sudo's prompt"}
 
 // sudoMethodFor reads the newest recognizable line: sudo can move from a
@@ -37,6 +41,10 @@ var sudoUnknown = sudoMethod{icon: "🔒", ascii: "[sudo]", title: "Authenticati
 func sudoMethodFor(screen string) (sudoMethod, bool) {
 	lines := strings.Split(strings.ToLower(ansi.Strip(screen)), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
+		// sudo's own prompt names the user, who can be called "finger".
+		if sudoPasswordPrompt.MatchString(lines[i]) {
+			return sudoMethods[len(sudoMethods)-1], true
+		}
 		for _, method := range sudoMethods {
 			for _, word := range method.words {
 				if strings.Contains(lines[i], word) {

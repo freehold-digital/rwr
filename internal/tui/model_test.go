@@ -222,6 +222,26 @@ func TestModel_LogStaysOnScreenWithLongChecklist(t *testing.T) {
 	}
 }
 
+// Trimming the checklist must keep the running section's name.
+func TestModel_TrimmedChecklistKeepsTheRunningSection(t *testing.T) {
+	plan := &types.Plan{Init: &types.InitConfig{}, Order: []string{"bootstrap", "packages"}}
+	for _, provider := range []string{"apt", "brew", "cargo", "npm"} {
+		plan.Resources = append(plan.Resources, types.Resource{Processor: "packages", Provider: provider, Name: provider})
+	}
+	m := New(mustTheme("rwr"), plan, reporting.NewStore(10), false, "")
+	m.width, m.height = 100, 14
+	m.apply(reporting.ProcStarted{Processor: "bootstrap"})
+	m.apply(reporting.ProcFinished{Processor: "bootstrap"})
+	m.apply(reporting.ProcStarted{Processor: "packages"})
+	frame := plain(m.render())
+	if rows := strings.Count(frame, "\n") + 1; rows > m.height {
+		t.Fatalf("frame is %d rows on a %d-row screen:\n%s", rows, m.height, frame)
+	}
+	if !strings.Contains(frame, "packages      ") {
+		t.Fatalf("running section's row was trimmed:\n%s", frame)
+	}
+}
+
 func TestModel_ArrowKeysSelectProcessorAndPin(t *testing.T) {
 	m := testModel(t)
 	m.cursor = 0

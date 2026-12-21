@@ -264,10 +264,10 @@ func processMacOSService(service types.Service, osInfo *types.OSInfo, initConfig
 			Args: []string{"stop", service.Name},
 		}
 	case "restart":
-		if err := processMacOSService(types.Service{Name: service.Name, Action: "stop", Elevated: service.Elevated}, osInfo, initConfig); err != nil {
+		if err := processMacOSService(types.Service{Name: service.Name, Action: "stop", Elevated: service.Elevated, Interactive: service.Interactive}, osInfo, initConfig); err != nil {
 			return err
 		}
-		if err := processMacOSService(types.Service{Name: service.Name, Action: "start", Elevated: service.Elevated}, osInfo, initConfig); err != nil {
+		if err := processMacOSService(types.Service{Name: service.Name, Action: "start", Elevated: service.Elevated, Interactive: service.Interactive}, osInfo, initConfig); err != nil {
 			return err
 		}
 		return nil
@@ -414,10 +414,10 @@ func processWindowsService(service types.Service, osInfo *types.OSInfo, initConf
 			Elevated: true,
 		}
 	case "restart":
-		if err := processWindowsService(types.Service{Name: service.Name, Action: "stop"}, osInfo, initConfig); err != nil {
+		if err := processWindowsService(types.Service{Name: service.Name, Action: "stop", Interactive: service.Interactive}, osInfo, initConfig); err != nil {
 			return err
 		}
-		if err := processWindowsService(types.Service{Name: service.Name, Action: "start"}, osInfo, initConfig); err != nil {
+		if err := processWindowsService(types.Service{Name: service.Name, Action: "start", Interactive: service.Interactive}, osInfo, initConfig); err != nil {
 			return err
 		}
 		return nil

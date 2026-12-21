@@ -35,6 +35,7 @@ prompt() {
   stty echo
   [ "$password" = 'sudo-fixture-password' ] || exit 3
   : > "$record"
+  while [ ! -e "$RWR_TEST_SUDO_DIR/release" ]; do sleep 0.02; done
 }
 case "$1 $2" in
   '-n -v') [ -e "$record" ]; exit ;;
@@ -100,6 +101,24 @@ func TestSudoPromptIsVisibleAndAsksOncePerRun(t *testing.T) {
 	waitFormView(t, p, "sudo · Password")
 	p.Send(tea.PasteMsg{Content: "sudo-fixture-password"})
 	p.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	// Check the screen while the popup is still open, after sudo has the password.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if records, _ := filepath.Glob(filepath.Join(dir, "record.*")); len(records) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sudo never accepted the password")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	shown := make(chan string, 1)
+	p.Send(inspectForm(func(m *Model) { shown <- m.View().Content }))
+	if screen := <-shown; !strings.Contains(screen, "sudo · Password") || strings.Contains(screen, "sudo-fixture-password") {
+		t.Fatalf("popup closed early or shows the password:\n%s", plain(screen))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case err := <-result:
 		if err != nil {
@@ -129,8 +148,10 @@ func TestSudoPromptIsVisibleAndAsksOncePerRun(t *testing.T) {
 // A sudo popup right after a GitHub popup must open and take the input.
 func TestSudoPromptAfterGitHubPopup(t *testing.T) {
 	dir := installSudoFixture(t)
-	if err := os.WriteFile(filepath.Join(dir, "finger-failed"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"finger-failed", "release"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	p := startFormProgram(t)
 	result := make(chan error, 1)
@@ -191,7 +212,10 @@ func TestSudoMethodFollowsThePrompt(t *testing.T) {
 		"Verification code:":                                      "One-time code",
 		"[sudo] password for levi:":                               "Password",
 		"Place your finger on the reader\nVerification timed out\n[sudo] password for levi:": "Password",
-		"Bitte warten": "Authentication",
+		"Bitte warten":                  "Authentication",
+		"[sudo] password for finger:":   "Password",
+		"[sudo] password for faceless:": "Password",
+		"Password:":                     "Password",
 	} {
 		if got, _ := sudoMethodFor(screen); got.title != want {
 			t.Errorf("%q = %s, want %s", screen, got.title, want)

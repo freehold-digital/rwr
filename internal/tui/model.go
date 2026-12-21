@@ -148,6 +148,7 @@ type Model struct {
 	scopeAll     bool // a: all-processor log scope instead of the selected one
 	changesOnly  bool // c: dry-run summary hides already-present rows
 	lastLogLines int  // log capacity of the last rendered panel
+	liveRow      int  // checklist row of the running section, set at render
 
 	// halt is the pending interactive-halt request while state == Prompting.
 	halt            *reporting.HaltReq
