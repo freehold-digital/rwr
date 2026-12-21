@@ -148,6 +148,60 @@ func TestNestedSudoKeepsExplicitNonInteractive(t *testing.T) {
 	}
 }
 
+func TestSudoWrapperReadsFlagsAsSudoDoes(t *testing.T) {
+	ticket := installFakeSudo(t)
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	var asked atomic.Int32
+	defer SetSudoAuthenticateForTest(grantTicket(t, ticket, &asked))()
+	for args, want := range map[string]int32{
+		// These manage authentication themselves, so RWR must not ask.
+		"-nv": 0, "-nE true": 0, "-En true": 0, "-u root -n true": 0, "-uroot -n true": 0,
+		"--user root -n true": 0, "--user=root -n true": 0, "-Eu root -n true": 0,
+		"-p '' -S true": 0, "-H -k": 0, "A=b -n true": 0, "--non-interactive true": 0,
+		// Here -n is a value or belongs to the command.
+		"true -n": 1, "-- true -n": 1, "-u root true -n": 1, "-uneon true": 1,
+		"-p -n true": 1, "-E true": 1, "--user root true": 1,
+	} {
+		_ = os.Remove(ticket)
+		asked.Store(0)
+		_, _ = runCommandOutput(types.Command{Exec: "sh", Args: []string{"-c", "sudo " + args}, MayEscalate: true}, false)
+		if got := asked.Load(); got != want {
+			t.Errorf("sudo %s: asked %d times, want %d", args, got, want)
+		}
+	}
+}
+
+// An operator who is slow to answer must not end the renewal before it starts.
+func TestSudoTimerIsRenewedAfterSlowAuthentication(t *testing.T) {
+	installFakeSudo(t)
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	previous := sudoRefreshInterval
+	sudoRefreshInterval = 5 * time.Millisecond
+	defer func() { sudoRefreshInterval = previous }()
+	var warm atomic.Bool
+	var renewed atomic.Int32
+	defer SetSudoProbeForTest(func(context.Context) error {
+		if !warm.Load() {
+			return errors.New("cold")
+		}
+		renewed.Add(1)
+		return nil
+	})()
+	defer SetSudoAuthenticateForTest(func(context.Context) error {
+		time.Sleep(100 * time.Millisecond)
+		warm.Store(true)
+		return nil
+	})()
+	if err := RunCommand(types.Command{Exec: "sleep", Args: []string{"0.5"}, Escalates: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	if renewed.Load() == 0 {
+		t.Fatal("the timer was never renewed")
+	}
+}
+
 func TestNestedSudoFailsVisiblyWhenDeclined(t *testing.T) {
 	installFakeSudo(t)
 	defer reporting.Set(&sudoInlineReporter{})()

@@ -48,7 +48,7 @@ The Packages Blueprint supports the following settings:
 | `elevated` | No | Requests elevation in addition to the provider's requirements. An entry can add elevation, such as for a user-scoped manager targeting a system path. It cannot remove elevation required by the provider |
 | `args` | No | Additional arguments to pass to the package manager (as a list of strings), appended after the package name |
 | `profiles` | No | List of profiles this package belongs to. If empty, package is always installed (base item) |
-| `interactive` | No | Give this package's commands direct terminal input (`true`/`false`). Default is `false`; the global `--interactive` flag has no effect |
+| `interactive` | No | Give this package's commands direct terminal input (`true`/`false`). Default is `false`. The global `--interactive` flag has no effect |
 
 Provide `name`, `names`, or `import` for each package entry. If both `name` and `names` are given, the `names` list is processed and `name` is ignored (with a warning), matching how `files` and `fonts` behave.
 

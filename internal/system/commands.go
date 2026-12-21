@@ -529,7 +529,6 @@ func runCommand(cmd types.Command, debug bool) error {
 		bridge = nil
 	}
 	defer bridge.Close()
-	defer keepSudoFresh(cmd)()
 
 	if cmd.Stdin != "" {
 		// Supplied input wins over the terminal even for an interactive command:
@@ -547,6 +546,9 @@ func runCommand(cmd types.Command, debug bool) error {
 			}
 		}
 	}
+
+	// Only after authentication: a renewal that finds no record stops.
+	defer keepSudoFresh(cmd)()
 
 	if cmd.Interactive {
 		stderrTail := &tailBuffer{}

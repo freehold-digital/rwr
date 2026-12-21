@@ -61,11 +61,25 @@ func sudoAuthClient() error {
 // sudo with -n, which can use the record but never prompt out of sight.
 // Calls that manage authentication themselves pass straight through.
 const sudoWrapper = `#!/bin/sh
+skip=
 for arg do
+  if [ -n "$skip" ]; then skip=; continue; fi
   case "$arg" in
-    -n|--non-interactive|-S|--stdin|-A|--askpass|-k|--reset-timestamp|-K|--remove-timestamp|-V|--version|-h|--help) exec @sudo@ "$@" ;;
     --) break ;;
-    -*) ;;
+    --non-interactive|--stdin|--askpass|--reset-timestamp|--remove-timestamp|--version|--help) exec @sudo@ "$@" ;;
+    --user|--group|--prompt|--close-from|--chdir|--chroot|--host|--role|--type|--command-timeout|--other-user|--login-class|--auth-type) skip=1 ;;
+    --*) ;;
+    -?*)
+      flags=${arg#-}
+      while [ -n "$flags" ]; do
+        rest=${flags#?}
+        case "${flags%"$rest"}" in
+          [nSAkKVh]) exec @sudo@ "$@" ;;
+          [ugpCDRTUrtac]) [ -n "$rest" ] || skip=1; break ;;
+        esac
+        flags=$rest
+      done ;;
+    [A-Za-z_]*=*) ;;
     *) break ;;
   esac
 done

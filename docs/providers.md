@@ -332,7 +332,7 @@ RWR captures command output through pipes, but sudo normally reads its password 
 
 For Homebrew, RWR narrows the provider-wide declaration to cask operations using explicit `--cask` or local `brew info --json=v2` metadata. Formula operations remain captured in the TUI.
 
-If an operation can need sudo and sudo's timer has expired, RWR opens a popup in which sudo asks for a fingerprint, password, or other method. Headless runs let sudo prompt on the terminal. The operation then runs inside the TUI and uses sudo's timer. RWR renews the timer while a self-escalating operation runs, so a long build does not outlive it.
+If an operation needs sudo and the timer expired, RWR opens a popup. Inside the popup, sudo asks for a fingerprint, password, or other method. Headless runs let sudo prompt on the terminal. The operation then runs inside the TUI and uses sudo's timer. RWR renews the timer while a self-escalating operation runs, so a long build does not outlive it.
 
 If a nested sudo call finds the timer expired, it asks RWR to open the same popup. RWR does not store the password.
 

@@ -29,11 +29,11 @@ masked credential prompt.
 
 RWR never reads, stores, or forwards the administrator password. `sudo` authenticates the operator and keeps its own timer. RWR uses that timer.
 
-Before a command that needs `sudo`, RWR runs `sudo -n -v`, which checks the timer without a prompt. RWR trusts the result for one minute. If `sudo` needs authentication, RWR runs `sudo -S -v` in a popup. The popup shows the text that `sudo` prints and an icon for the method: fingerprint, security key, face, smart card, one-time code, or password. RWR recognizes the method from English prompt text. Other text gets a generic icon.
+Before a command that needs `sudo`, RWR runs `sudo -n -v`, which checks the timer without a prompt. RWR trusts the result for one minute. If `sudo` needs authentication, RWR runs `sudo -S -v` in a popup. The popup shows the text that `sudo` prints and an icon for the method. Supported methods are fingerprint, security key, face, smart card, one-time code, and password. RWR recognizes the method from English prompt text. Other text gets a generic icon.
 
 `sudo` ties its timer to the terminal and session. The authentication popup and all captured commands therefore stay in RWR's session. Do not start them with `Setsid`: each command then needs its own authentication.
 
-Captured commands run as `sudo -n`, so `sudo` cannot prompt where the operator cannot see it. For a script or package helper that calls `sudo` itself, RWR puts a `sudo` wrapper first in `PATH`. The wrapper asks RWR to open the popup when the timer has expired. No password passes through the wrapper.
+Captured commands run as `sudo -n`, so `sudo` cannot prompt where the operator cannot see it. For a script or package helper that calls `sudo` itself, RWR puts a `sudo` wrapper first in `PATH`. The wrapper asks RWR to open the popup when the timer expires. No password passes through the wrapper.
 
 An `interactive: true` command has a separate terminal session in its popup. `sudo` asks again in that popup.
 
