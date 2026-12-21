@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -148,13 +149,76 @@ func TestModel_PinningFollowsDesign(t *testing.T) {
 	if !m.pinned {
 		t.Error("manual input did not pin")
 	}
-	m.apply(reporting.ProcStarted{Processor: "files"})
-	if m.cursor != 0 {
-		t.Errorf("pinned viewport moved with execution: cursor=%d", m.cursor)
+	m.scrollOffset = 7
+	m.apply(reporting.LaneUpdate{Processor: "packages", Provider: "pacman", Done: 1, Total: 2})
+	if !m.pinned || m.scrollOffset != 7 {
+		t.Error("the pin did not hold within its own section")
 	}
+	m.apply(reporting.ProcStarted{Processor: "files"})
+	if m.pinned || m.cursor != 1 || m.scrollOffset != 0 {
+		t.Errorf("log stayed on a finished section: pinned=%v cursor=%d scroll=%d", m.pinned, m.cursor, m.scrollOffset)
+	}
+	m.key(tea.KeyPressMsg{Code: 'k', Text: "k"})
 	m.key(tea.KeyPressMsg{Code: 'g', Text: "g"})
 	if m.pinned || m.cursor != m.live {
 		t.Error("g did not unpin and snap to live")
+	}
+}
+
+func TestModel_PageDownToBottomFollowsAgain(t *testing.T) {
+	m := testModel(t)
+	m.apply(reporting.ProcStarted{Processor: "files"})
+	m.key(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	if !m.pinned {
+		t.Fatal("page up did not pin")
+	}
+	m.key(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if m.pinned || m.cursor != m.live {
+		t.Fatal("paging back to the bottom did not resume following")
+	}
+}
+
+// Long lines used to wrap by one column, and each wrap pushed one of the
+// newest log lines off the bottom of the panel.
+func TestModel_LongLogLinesNeverWrap(t *testing.T) {
+	m := testModel(t)
+	m.apply(reporting.ProcStarted{Processor: "packages"})
+	for i := range 40 {
+		m.store.Append(reporting.LogRecord{Processor: "packages", Level: "INFO", Msg: fmt.Sprintf("line-%02d %s", i, strings.Repeat("word ", 60))})
+	}
+	for _, width := range []int{60, 61, 80, 100, 133} {
+		m.width = width
+		panel := plain(m.viewPanel(12))
+		if got := strings.Count(panel, "\n") + 1; got > 12 {
+			t.Errorf("width %d: panel is %d rows, want at most 12:\n%s", width, got, panel)
+		}
+		if !strings.Contains(panel, "line-39") {
+			t.Errorf("width %d: newest line is missing:\n%s", width, panel)
+		}
+	}
+}
+
+// A checklist taller than the screen must not push the log off it.
+func TestModel_LogStaysOnScreenWithLongChecklist(t *testing.T) {
+	order := make([]string, 16)
+	for i := range order {
+		order[i] = fmt.Sprintf("section-%02d", i)
+	}
+	m := New(mustTheme("rwr"), &types.Plan{Init: &types.InitConfig{}, Order: order}, reporting.NewStore(100), false, "")
+	m.width, m.height = 100, 18
+	for _, name := range order {
+		m.apply(reporting.ProcStarted{Processor: name})
+		m.store.Append(reporting.LogRecord{Processor: name, Level: "INFO", Msg: "newest line of " + name})
+		frame := plain(m.render())
+		if rows := strings.Count(frame, "\n") + 1; rows > m.height {
+			t.Fatalf("%s: frame is %d rows on an %d-row screen:\n%s", name, rows, m.height, frame)
+		}
+		for _, want := range []string{"newest line of " + name, "LOG · " + name} {
+			if !strings.Contains(frame, want) {
+				t.Fatalf("%s: frame is missing %q:\n%s", name, want, frame)
+			}
+		}
+		m.apply(reporting.ProcFinished{Processor: name})
 	}
 }
 

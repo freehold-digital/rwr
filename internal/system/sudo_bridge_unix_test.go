@@ -3,13 +3,13 @@
 package system
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,148 +17,208 @@ import (
 	"github.com/freehold-digital/rwr/internal/types"
 )
 
-type bridgeReporter struct{ requests chan reporting.SecretReq }
+// fakeSudo is a sudo whose record is the file $RWR_TEST_TICKET. Like the real
+// one, -n fails when the record is missing.
+const fakeSudo = `#!/bin/sh
+[ "$1" = -n ] || { echo "would prompt" >&2; exit 90; }
+[ -e "$RWR_TEST_TICKET" ] || { echo "sudo: a password is required" >&2; exit 1; }
+shift
+[ "$1" = -v ] && exit 0
+[ "$1" = -- ] && shift
+exec "$@"
+`
 
-func (bridgeReporter) SupportsInlinePrompts() bool { return true }
-func (r bridgeReporter) Emit(e reporting.Event) {
-	if req, ok := e.(reporting.SecretReq); ok {
-		r.requests <- req
+func installFakeSudo(t *testing.T) (ticket string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(fakeSudo), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ticket = filepath.Join(dir, "ticket")
+	t.Setenv("RWR_TEST_TICKET", ticket)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	resetSudoThrottleForTest()
+	t.Cleanup(resetSudoThrottleForTest)
+	return ticket
+}
+
+func grantTicket(t *testing.T, ticket string, count *atomic.Int32) func(context.Context) error {
+	return func(context.Context) error {
+		count.Add(1)
+		if err := os.WriteFile(ticket, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+		return nil
 	}
 }
 
-func TestNestedSudoBridgeReusesPasswordAndCleansUp(t *testing.T) {
-	defer reporting.Set(bridgeReporter{})()
-	clearSudoPassword()
-	t.Cleanup(clearSudoPassword)
-	prompts := 0
-	defer SetSudoPasswordForTest(func() ([]byte, error) { prompts++; return []byte("fixture-secret"), nil })()
-	defer SetSudoValidateForTest(func(context.Context, []byte) error { return nil })()
-	dir := t.TempDir()
-	sudo := filepath.Join(dir, "sudo")
-	// Each invocation has its own sudo PID. The private helper must work when
-	// re-entering the test executable, just as it does with the installed CLI.
-	if err := os.WriteFile(sudo, []byte("#!/bin/sh\n[ \"$1\" = -A ] || exit 21\nvalue=$(\"$SUDO_ASKPASS\") || exit 22\n[ \"$value\" = fixture-secret ] || exit 23\nprintf 'authenticated\\n'\n"), 0700); err != nil {
+func TestDashboardAuthenticatesOnceForManyCommands(t *testing.T) {
+	ticket := installFakeSudo(t)
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	var asked atomic.Int32
+	defer SetSudoAuthenticateForTest(grantTicket(t, ticket, &asked))()
+
+	for range 5 {
+		if err := RunCommand(types.Command{Exec: "true", Elevated: true}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := asked.Load(); got != 1 {
+		t.Fatalf("sudo asked %d times for 5 packages, want 1", got)
+	}
+}
+
+// sudo's record does not carry across sessions, so every captured child must
+// stay in RWR's own.
+func TestCapturedCommandsStayInTheSession(t *testing.T) {
+	ticket := installFakeSudo(t)
+	if err := os.WriteFile(ticket, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	command := exec.Command("sh", "-c", "sudo; sudo")
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	for name, cmd := range map[string]types.Command{
+		"elevated":     {Elevated: true},
+		"escalates":    {Escalates: true},
+		"may escalate": {MayEscalate: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd.Exec, cmd.Args = "sh", []string{"-c", "true"}
+			built, err := commandForRun(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			setupCommandEnvironment(built, cmd)
+			bridge, err := installSudoBridge(built, cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bridge.Close()
+			if built.SysProcAttr.Setsid {
+				t.Fatal("command starts a new session, so it cannot use sudo's record")
+			}
+			if !built.SysProcAttr.Setpgid {
+				t.Fatal("command lost its process group, so it cannot be cancelled")
+			}
+		})
+	}
+}
+
+func TestNestedSudoAsksOnceThroughTheBridge(t *testing.T) {
+	ticket := installFakeSudo(t)
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	var asked atomic.Int32
+	defer SetSudoAuthenticateForTest(grantTicket(t, ticket, &asked))()
+
+	run := func(script string) (string, error) {
+		return runCommandOutput(types.Command{Exec: "sh", Args: []string{"-c", script}, MayEscalate: true, Stdin: "child input\n"}, false)
+	}
+	if out, err := run("echo plain"); err != nil || out != "plain\n" || asked.Load() != 0 {
+		t.Fatalf("script without sudo: out=%q err=%v asked=%d", out, err, asked.Load())
+	}
+	// The wrapper must leave the script's own stdin for the command.
+	out, err := run("sudo -- cat; sudo echo second")
+	if err != nil || out != "child input\nsecond\n" {
+		t.Fatalf("nested sudo: out=%q err=%v", out, err)
+	}
+	if got := asked.Load(); got != 1 {
+		t.Fatalf("asked %d times, want 1", got)
+	}
+	// The record expires within the minute that RWR trusts its last probe.
+	if err := os.Remove(ticket); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run("sudo echo again"); err != nil || out != "again\n" || asked.Load() != 2 {
+		t.Fatalf("expired record: out=%q err=%v asked=%d", out, err, asked.Load())
+	}
+}
+
+func TestNestedSudoKeepsExplicitNonInteractive(t *testing.T) {
+	installFakeSudo(t)
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	defer SetSudoAuthenticateForTest(func(context.Context) error {
+		t.Error("sudo -n asked the operator")
+		return nil
+	})()
+	if _, err := runCommandOutput(types.Command{Exec: "sh", Args: []string{"-c", "sudo -n true"}, MayEscalate: true}, false); err == nil {
+		t.Fatal("sudo -n succeeded without a record")
+	}
+}
+
+func TestNestedSudoFailsVisiblyWhenDeclined(t *testing.T) {
+	installFakeSudo(t)
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	defer SetSudoAuthenticateForTest(func(context.Context) error { return reporting.ErrPromptCancelled })()
+	if _, err := runCommandOutput(types.Command{Exec: "sh", Args: []string{"-c", "sudo true"}, MayEscalate: true}, false); err == nil {
+		t.Fatal("sudo ran after the operator declined")
+	}
+}
+
+func TestSudoBridgeIsPrivateHoldsNoSecretAndCleansUp(t *testing.T) {
+	installFakeSudo(t)
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	command := exec.Command("true")
 	command.Env = os.Environ()
 	bridge, err := installSudoBridge(command, types.Command{Escalates: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bridge.Close()
-	endpoint := environmentValue(command.Env, askpassSocketEnv)
-	for _, path := range []string{filepath.Dir(endpoint), endpoint} {
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := os.FileMode(0600)
-		if info.IsDir() {
-			want = 0700
-		}
-		if info.Mode().Perm() != want {
-			t.Fatalf("permissions %s: %v", path, info.Mode())
-		}
-	}
-	var captured bytes.Buffer
-	command.Stdout = &captured
-	command.Stderr = &captured
-	err = bridge.Run(command)
-	output := captured.Bytes()
+	dir := filepath.Dir(environmentValue(command.Env, sudoAuthSocketEnv))
+	info, err := os.Stat(dir)
 	if err != nil {
-		t.Fatalf("nested sudo: %v: %s", err, output)
+		t.Fatal(err)
 	}
-	if string(output) != "authenticated\nauthenticated\n" || prompts != 1 {
-		t.Fatalf("output=%q prompts=%d", output, prompts)
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("bridge directory mode = %v, want 0700", info.Mode().Perm())
 	}
 	for _, entry := range command.Env {
-		if strings.HasPrefix(entry, "RWR_INTERNAL_ASKPASS_TOKEN=") {
-			t.Fatal("capability token in environment")
-		}
-		if strings.Contains(entry, "fixture-secret") {
-			t.Fatal("password leaked into environment")
+		if strings.HasPrefix(entry, "SUDO_ASKPASS=") && os.Getenv("SUDO_ASKPASS") == "" {
+			t.Fatal("RWR still installs an askpass helper")
 		}
 	}
 	bridge.Close()
-	if _, err := os.Stat(filepath.Dir(endpoint)); !os.IsNotExist(err) {
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("bridge directory survived: %v", err)
 	}
 }
 
-func TestSudoBridgeCleanupCancelsPendingPrompt(t *testing.T) {
-	r := bridgeReporter{requests: make(chan reporting.SecretReq, 1)}
-	defer reporting.Set(r)()
-	clearSudoPassword()
-	t.Cleanup(clearSudoPassword)
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	command := exec.Command("sh", "-c", "exec \"$SUDO_ASKPASS\"")
+func TestSudoBridgeCleanupCancelsPendingAuthentication(t *testing.T) {
+	installFakeSudo(t)
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer BeginRun()()
+	waiting := make(chan struct{})
+	defer SetSudoAuthenticateForTest(func(ctx context.Context) error {
+		close(waiting)
+		<-ctx.Done()
+		return ctx.Err()
+	})()
+	command := exec.Command("sh", "-c", "sudo true")
 	command.Env = os.Environ()
-	bridge, err := installSudoBridge(command, types.Command{Escalates: true})
+	bridge, err := installSudoBridge(command, types.Command{MayEscalate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bridge.Close()
 	done := make(chan error, 1)
-	go func() { done <- bridge.Run(command) }()
-	select {
-	case <-r.requests:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no managed prompt")
-	}
-	cleaned := make(chan struct{})
-	go func() { bridge.Close(); close(cleaned) }()
-	select {
-	case <-cleaned:
-	case <-time.After(5 * time.Second):
-		t.Fatal("cleanup blocked on pending prompt")
-	}
+	go func() { done <- command.Run() }()
+	<-waiting
+	bridge.Close()
 	select {
 	case err := <-done:
 		if err == nil {
-			t.Fatal("cancelled helper succeeded")
+			t.Fatal("cancelled sudo succeeded")
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("helper survived cleanup")
-	}
-}
-
-func TestSudoAuthenticationRetriesAreBounded(t *testing.T) {
-	clearSudoPassword()
-	t.Cleanup(clearSudoPassword)
-	attempts := 0
-	defer SetSudoPasswordForTest(func() ([]byte, error) { attempts++; return []byte("wrong"), nil })()
-	denied := errors.New("authentication failed")
-	defer SetSudoValidateForTest(func(context.Context, []byte) error { return denied })()
-	if _, err := validatedSudoPassword(); !errors.Is(err, denied) {
-		t.Fatalf("error=%v", err)
-	}
-	if attempts != 3 {
-		t.Fatalf("attempts=%d", attempts)
-	}
-}
-
-func TestExplicitInteractiveCommandInstallsManagedAskpass(t *testing.T) {
-	defer reporting.Set(bridgeReporter{})()
-	command := exec.Command("sh")
-	command.Env = os.Environ()
-	bridge, err := installSudoBridge(command, types.Command{Interactive: true, Escalates: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer bridge.Close()
-	if environmentValue(command.Env, askpassSocketEnv) == "" {
-		t.Fatal("interactive popup needs askpass when its new TTY cannot reuse ambient sudo authorization")
+		t.Fatal("nested sudo survived cleanup")
 	}
 }
 
 func TestOptionalSudoBridgeDoesNotRequireSudoToBeInstalled(t *testing.T) {
-	defer reporting.Set(bridgeReporter{})()
+	defer reporting.Set(&sudoInlineReporter{})()
 	t.Setenv("PATH", t.TempDir())
 	command := exec.Command("/bin/sh")
 	command.Env = os.Environ()
@@ -166,135 +226,49 @@ func TestOptionalSudoBridgeDoesNotRequireSudoToBeInstalled(t *testing.T) {
 	if err != nil || bridge != nil {
 		t.Fatalf("optional sudo bridge = %v, error %v; want no bridge and no error", bridge, err)
 	}
-	if _, err := installSudoBridge(command, types.Command{Elevated: true}); err == nil {
+	if _, err := installSudoBridge(command, types.Command{Escalates: true}); err == nil {
 		t.Fatal("required sudo was silently skipped")
 	}
 }
 
-func TestHeadlessSudoNeverPassesAuthenticationToTargetStdin(t *testing.T) {
-	defer reporting.Set(reporting.LogReporter{})()
+// A build can outlive sudo's timer; the timer is renewed until it ends.
+func TestSudoTimerIsRenewedOnlyWhileTheCommandRuns(t *testing.T) {
 	defer BeginRun()()
-	defer SetSudoProbeForTest(func(context.Context) error { return errors.New("cold") })()
-	defer SetSudoPasswordForTest(func() ([]byte, error) { return []byte("fixture-secret"), nil })()
-	defer SetSudoValidateForTest(func(context.Context, []byte) error { return nil })()
-	dir := t.TempDir()
-	// A valid ticket or NOPASSWD policy skips reading a password, even with -S.
-	fixture := `#!/bin/sh
-case "$1" in
-  -S) shift 3 ;;
-  -n) shift ;;
-esac
-[ "$1" = -- ] || exit 2
-shift
-exec "$@"
-`
-	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(fixture), 0700); err != nil {
-		t.Fatal(err)
+	previous := sudoRefreshInterval
+	sudoRefreshInterval = 5 * time.Millisecond
+	defer func() { sudoRefreshInterval = previous }()
+	renewed := make(chan struct{}, 100)
+	defer SetSudoProbeForTest(func(context.Context) error { renewed <- struct{}{}; return nil })()
+	stop := keepSudoFresh(types.Command{Escalates: true})
+	for range 2 {
+		select {
+		case <-renewed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timer was not renewed")
+		}
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if err := ensureSudoCredentials(); err != nil {
-		t.Fatal(err)
+	stop()
+	time.Sleep(30 * time.Millisecond)
+	for len(renewed) > 0 {
+		<-renewed
 	}
-	output, err := runCommandOutput(types.Command{
-		Exec: "sh", Args: []string{"-c", `IFS= read -r supplied; printf '%s' "$supplied"`},
-		Elevated: true, Stdin: "target-input\n",
-	}, false)
+	time.Sleep(30 * time.Millisecond)
+	if len(renewed) != 0 {
+		t.Fatal("timer was still renewed after the command ended")
+	}
+}
+
+func TestHeadlessWithoutTerminalDoesNotAuthenticate(t *testing.T) {
+	defer reporting.Set(reporting.LogReporter{})()
+	stdin, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output != "target-input" {
-		t.Fatal("sudo authentication replaced the target command's supplied stdin")
-	}
-}
-
-func TestSudoAuthenticationRecoversAfterRejectedPassword(t *testing.T) {
-	clearSudoPassword()
-	t.Cleanup(clearSudoPassword)
-	prompts := 0
-	defer SetSudoPasswordForTest(func() ([]byte, error) {
-		prompts++
-		if prompts == 1 {
-			return []byte("wrong"), nil
-		}
-		return []byte("correct"), nil
-	})()
-	defer SetSudoValidateForTest(func(_ context.Context, input []byte) error {
-		if string(input) != "correct\n" {
-			return errors.New("denied")
-		}
-		return nil
-	})()
-	password, err := validatedSudoPassword()
-	defer zeroBytes(password)
-	if err != nil || string(password) != "correct" || prompts != 2 {
-		t.Fatalf("error=%v attempts=%d", err, prompts)
-	}
-}
-
-// Knowing the socket location and helper path must not authorize a sibling
-// process belonging to RWR's own session (or any other command session).
-func TestSudoBridgeRejectsHelperOutsideCommandSession(t *testing.T) {
-	defer reporting.Set(bridgeReporter{})()
-	prompts := 0
-	defer SetSudoPasswordForTest(func() ([]byte, error) { prompts++; return []byte("fixture-secret"), nil })()
-	defer SetSudoValidateForTest(func(context.Context, []byte) error { return nil })()
-	clearSudoPassword()
-	t.Cleanup(clearSudoPassword)
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	command := exec.Command("sleep", "30")
-	command.Env = os.Environ()
-	bridge, err := installSudoBridge(command, types.Command{Escalates: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer bridge.Close()
-	done := make(chan error, 1)
-	go func() { done <- bridge.Run(command) }()
-	select {
-	case <-bridge.ready:
-	case err := <-done:
-		t.Fatalf("child exited before ready: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("child never started")
-	}
-	defer func() { _ = command.Process.Kill(); <-done }()
-	outsider := exec.Command(environmentValue(command.Env, "SUDO_ASKPASS"))
-	outsider.Env = command.Env
-	output, err := outsider.Output()
-	if err == nil || len(output) != 0 {
-		t.Fatalf("foreign helper accepted: error=%v output bytes=%d", err, len(output))
-	}
-	if prompts != 0 {
-		t.Fatalf("unauthorized helper triggered %d password prompts", prompts)
-	}
-}
-
-func TestSudoPasswordContextCancellation(t *testing.T) {
-	for _, cancelRun := range []bool{false, true} {
-		t.Run(map[bool]string{false: "command scope", true: "whole run"}[cancelRun], func(t *testing.T) {
-			defer BeginRun()()
-			ctx, cancel := context.WithCancel(RunContext())
-			defer cancel()
-			defer SetSudoPasswordForTest(func() ([]byte, error) {
-				if cancelRun {
-					Cancel()
-				} else {
-					cancel()
-				}
-				return nil, context.Canceled
-			})()
-			_, err := validatedSudoPasswordContext(ctx)
-			want := error(context.Canceled)
-			if cancelRun {
-				want = ErrCancelled
-			}
-			if !errors.Is(err, want) {
-				t.Fatalf("error=%v want %v", err, want)
-			}
-		})
+	defer func() { _ = stdin.Close() }()
+	previous := os.Stdin
+	os.Stdin = stdin
+	defer func() { os.Stdin = previous }()
+	if err := sudoAuthenticate(context.Background()); !errors.Is(err, errNoSudoTerminal) {
+		t.Fatalf("error = %v, want errNoSudoTerminal", err)
 	}
 }

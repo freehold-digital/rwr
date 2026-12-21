@@ -675,54 +675,6 @@ services:
 	}
 }
 
-// Test that ResolveInteractive produces correct results for service commands.
-func TestProcessServices_ResolveInteractiveIntegration(t *testing.T) {
-	tests := []struct {
-		name              string
-		svcInteractive    *bool
-		globalInteractive bool
-		wantInteractive   bool
-	}{
-		{
-			name:              "nil override uses global true",
-			svcInteractive:    nil,
-			globalInteractive: true,
-			wantInteractive:   true,
-		},
-		{
-			name:              "nil override uses global false",
-			svcInteractive:    nil,
-			globalInteractive: false,
-			wantInteractive:   false,
-		},
-		{
-			name:              "true override beats global false",
-			svcInteractive:    boolPtrSvc(true),
-			globalInteractive: false,
-			wantInteractive:   true,
-		},
-		{
-			name:              "false override beats global true",
-			svcInteractive:    boolPtrSvc(false),
-			globalInteractive: true,
-			wantInteractive:   false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := helpers.ResolveInteractive(tt.svcInteractive, tt.globalInteractive)
-			if got != tt.wantInteractive {
-				t.Errorf("ResolveInteractive() = %v, want %v", got, tt.wantInteractive)
-			}
-		})
-	}
-}
-
-func boolPtrSvc(b bool) *bool {
-	return &b
-}
-
 // Test dry-run mode for service processing.
 func TestProcessServices_DryRunLinux(t *testing.T) {
 	system.SetDryRun(true)

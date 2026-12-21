@@ -124,7 +124,7 @@ func deleteServiceFile(service types.Service) error {
 
 func processLinuxService(service types.Service, osInfo *types.OSInfo, initConfig *types.InitConfig) error {
 	var serviceCmd types.Command
-	interactive := helpers.ResolveInteractive(service.Interactive, initConfig.Variables.Flags.Interactive)
+	interactive := helpers.ResolveInteractive(service.Interactive, false)
 
 	switch service.Action {
 	case "enable":
@@ -240,7 +240,7 @@ func deleteLaunchDaemon(service types.Service) error {
 
 func processMacOSService(service types.Service, osInfo *types.OSInfo, initConfig *types.InitConfig) error {
 	var serviceCmd types.Command
-	interactive := helpers.ResolveInteractive(service.Interactive, initConfig.Variables.Flags.Interactive)
+	interactive := helpers.ResolveInteractive(service.Interactive, false)
 
 	switch service.Action {
 	case "enable":
@@ -386,7 +386,7 @@ func deleteWindowsService(service types.Service, initConfig *types.InitConfig) e
 
 func processWindowsService(service types.Service, osInfo *types.OSInfo, initConfig *types.InitConfig) error {
 	var serviceCmd types.Command
-	interactive := helpers.ResolveInteractive(service.Interactive, initConfig.Variables.Flags.Interactive)
+	interactive := helpers.ResolveInteractive(service.Interactive, false)
 
 	switch service.Action {
 	case "enable":

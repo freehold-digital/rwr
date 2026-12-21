@@ -315,7 +315,7 @@ func ProcessPackages(data []byte, packages *types.PackagesData, blueprintDir str
 				Escalates: escalates,
 				Variables: provider.Environment,
 				// Only explicitly interactive items receive the terminal. Nested sudo
-				// uses managed askpass; failures never silently change this policy.
+				// uses the sudo bridge; failures never silently change this policy.
 				Interactive: interactive,
 			}
 			started := time.Now()

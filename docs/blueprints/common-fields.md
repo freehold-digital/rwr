@@ -57,7 +57,9 @@ and configuration entries that use `tool: omarchy`.
 ## `interactive`
 
 `interactive: true` or `interactive: false` overrides the global `--interactive`
-flag for a single entry. Omit it to follow the flag.
+flag for a single entry. Omit it to follow the flag. For `packages`,
+`repositories`, `scripts`, `services` and `users`, the default is `false`
+whatever the flag is: their commands run inside the dashboard.
 
 Read per entry by `directories`, `packages`, `repositories`, `scripts`,
 `services`, `ssh_keys` and `users`. `files`, `templates` and `git` accept the

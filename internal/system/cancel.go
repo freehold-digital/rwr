@@ -30,7 +30,7 @@ var (
 // function that releases it. Calling it again replaces the previous one, so a
 // second run in the same process starts uncancelled.
 func BeginRun() (release func()) {
-	resetSudoCredentials()
+	forgetSudoProbe()
 	overwriteAll.Store(false)
 	skipAll.Store(false)
 	cancelMu.Lock()
@@ -40,7 +40,6 @@ func BeginRun() (release func()) {
 	runCtx, runCancel = ctx, cancel
 
 	return func() {
-		clearSudoPassword()
 		overwriteAll.Store(false)
 		skipAll.Store(false)
 		cancelMu.Lock()
@@ -55,7 +54,6 @@ func BeginRun() (release func()) {
 // which matters because it is reached from a signal handler and from the
 // dashboard's key handling at the same time.
 func Cancel() {
-	clearSudoPassword()
 	cancelMu.Lock()
 	cancel := runCancel
 	cancelMu.Unlock()

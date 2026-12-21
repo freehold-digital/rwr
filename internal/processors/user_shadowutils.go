@@ -98,7 +98,7 @@ func createUserLinux(user types.User, initConfig *types.InitConfig) error {
 		Exec:        "useradd",
 		Args:        args,
 		Elevated:    true,
-		Interactive: helpers.ResolveInteractive(user.Interactive, initConfig.Variables.Flags.Interactive),
+		Interactive: helpers.ResolveInteractive(user.Interactive, false),
 	}
 	if err := system.RunCommand(createUserCmd, initConfig.Variables.Flags.Debug); err != nil {
 		return fmt.Errorf("error creating user: %v", err)
@@ -139,7 +139,7 @@ func convergeUserLinux(user types.User, initConfig *types.InitConfig) error {
 		Exec:        "usermod",
 		Args:        args,
 		Elevated:    true,
-		Interactive: helpers.ResolveInteractive(user.Interactive, initConfig.Variables.Flags.Interactive),
+		Interactive: helpers.ResolveInteractive(user.Interactive, false),
 	}
 	if err := system.RunCommand(cmd, initConfig.Variables.Flags.Debug); err != nil {
 		return fmt.Errorf("error converging existing user: %v", err)
@@ -152,7 +152,7 @@ func modifyUserLinux(user types.User, initConfig *types.InitConfig) error {
 		Exec:        "usermod",
 		Args:        []string{user.Name},
 		Elevated:    true,
-		Interactive: helpers.ResolveInteractive(user.Interactive, initConfig.Variables.Flags.Interactive),
+		Interactive: helpers.ResolveInteractive(user.Interactive, false),
 	}
 	if user.NewName != "" {
 		modifyUserCmd.Args = append(modifyUserCmd.Args, "--login", user.NewName)
@@ -217,7 +217,7 @@ func removeUserLinux(user types.User, initConfig *types.InitConfig) error {
 		Exec:        "userdel",
 		Args:        []string{user.Name},
 		Elevated:    true,
-		Interactive: helpers.ResolveInteractive(user.Interactive, initConfig.Variables.Flags.Interactive),
+		Interactive: helpers.ResolveInteractive(user.Interactive, false),
 	}
 	if user.RemoveHome {
 		removeUserCmd.Args = append(removeUserCmd.Args, "--remove")
