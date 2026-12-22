@@ -84,8 +84,11 @@ type TerminalReq struct {
 	Context   context.Context
 	Done      chan error
 	Secrets   []string
-	Private   bool            // authentication output is displayed but never logged
-	Started   func(*exec.Cmd) // optional child-session setup, called only after Start succeeds
+	Private   bool // authentication output is displayed but never logged
+	// SudoAuth marks sudo's own authentication. The popup shows it, but the
+	// child stays in RWR's session so later commands can use sudo's record.
+	SudoAuth bool
+	Started  func(*exec.Cmd) // optional child-session setup, called only after Start succeeds
 	// Diagnostic receives the command's redacted stderr in headless mode and
 	// redacted combined terminal output in the TUI. Callers use it to retain a
 	// bounded failure tail without changing what the operator sees.

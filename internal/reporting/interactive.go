@@ -13,8 +13,7 @@ func RunInteractiveCommand(ctx context.Context, command *exec.Cmd, secrets []str
 	return RunInteractiveCommandWithStart(ctx, command, secrets, private, nil)
 }
 
-// RunInteractiveCommandWithStart allows the executor to bind private askpass
-// access to the actual child session before serving its authentication requests.
+// RunInteractiveCommandWithStart calls started once the child is running.
 func RunInteractiveCommandWithStart(ctx context.Context, command *exec.Cmd, secrets []string, private bool, started func(*exec.Cmd)) error {
 	return RunInteractiveCommandWithDiagnostics(ctx, command, secrets, private, nil, started)
 }
@@ -22,10 +21,21 @@ func RunInteractiveCommandWithStart(ctx context.Context, command *exec.Cmd, secr
 // RunInteractiveCommandWithDiagnostics retains redacted command diagnostics
 // while preserving the existing terminal output and child-session callback.
 func RunInteractiveCommandWithDiagnostics(ctx context.Context, command *exec.Cmd, secrets []string, private bool, diagnostic io.Writer, started func(*exec.Cmd)) error {
+	return runTerminalRequest(TerminalReq{Cmd: command, Context: ctx, Secrets: secrets, Private: private, Started: started, Diagnostic: diagnostic})
+}
+
+// RunSudoAuthentication shows sudo's own fingerprint and password prompts in a
+// popup, or on the real terminal in headless mode. Nothing typed is logged.
+func RunSudoAuthentication(ctx context.Context, command *exec.Cmd) error {
+	return runTerminalRequest(TerminalReq{Cmd: command, Context: ctx, Private: true, SudoAuth: true})
+}
+
+func runTerminalRequest(req TerminalReq) error {
 	inline := SupportsInlinePrompts()
 	done := make(chan error, 1)
 	claim := &atomic.Bool{}
-	Emit(TerminalReq{Cmd: command, Context: ctx, Done: done, Claim: claim, Secrets: secrets, Private: private, Started: started, Diagnostic: diagnostic})
+	req.Done, req.Claim = done, claim
+	Emit(req)
 	select {
 	case err := <-done:
 		return err
@@ -34,7 +44,8 @@ func RunInteractiveCommandWithDiagnostics(ctx context.Context, command *exec.Cmd
 			if inline {
 				return ErrPromptUnavailable
 			}
-			LogReporter{}.Emit(TerminalReq{Cmd: command, Done: done, Secrets: secrets, Private: private, Started: started, Diagnostic: diagnostic})
+			req.Claim = nil // already claimed above
+			LogReporter{}.Emit(req)
 		}
 		return <-done
 	}

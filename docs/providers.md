@@ -332,11 +332,9 @@ RWR captures command output through pipes, but sudo normally reads its password 
 
 For Homebrew, RWR narrows the provider-wide declaration to cask operations using explicit `--cask` or local `brew info --json=v2` metadata. Formula operations remain captured in the TUI.
 
-If an operation can need sudo and credentials are not cached, RWR collects the password through a masked TUI prompt. Headless runs fall back to a masked terminal prompt. RWR validates sudo before running the command inside the TUI.
+If an operation needs sudo and the timer expired, RWR opens a popup. Inside the popup, sudo asks for a fingerprint, password, or other method. Headless runs let sudo prompt on the terminal. The operation then runs inside the TUI and uses sudo's timer. RWR renews the timer while a self-escalating operation runs, so a long build does not outlive it.
 
-Nested sudo requests use a command-scoped askpass bridge. This includes expired sudo tickets and tickets not shared with child processes. Passwords travel through private sockets and sudo's askpass stdout, never through environment variables, arguments, or files.
-
-The bridge authenticates the helper through its kernel-reported user and the command's isolated process session. Children receive no capability token. Failed authentication permits up to three masked attempts. Cancelling the command closes the bridge and pending prompts.
+If a nested sudo call finds the timer expired, it asks RWR to open the same popup. RWR does not store the password.
 
 Command failures never trigger an automatic retry with raw terminal access. Terminal interaction requires an explicit request.
 

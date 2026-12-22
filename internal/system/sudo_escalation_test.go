@@ -3,7 +3,6 @@ package system
 import (
 	"context"
 	"errors"
-	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -87,33 +86,7 @@ func TestSudoProbeIsNonInteractive(t *testing.T) {
 	}
 }
 
-func TestSudoValidationKeepsPasswordOutOfArgv(t *testing.T) {
-	t.Parallel()
-
-	password := []byte("correct horse battery staple\n")
-	command := sudoValidationCommand(context.Background(), password)
-	if want := []string{"sudo", "-S", "-p", "", "-v"}; !slices.Equal(command.Args, want) {
-		t.Fatalf("validation argv = %q, want %q", command.Args, want)
-	}
-	for _, arg := range command.Args {
-		if strings.Contains(arg, "correct horse") {
-			t.Fatal("password appeared in sudo argv")
-		}
-	}
-}
-
-func TestSudoValidationCapturesStderrWhenDashboardOwnsTerminal(t *testing.T) {
-	store := reporting.NewStore(10)
-	reporting.SetCommandSink(store)
-	t.Cleanup(func() { reporting.SetCommandSink(nil) })
-
-	command := sudoValidationCommand(context.Background(), []byte("secret\n"))
-	if command.Stderr == os.Stderr {
-		t.Fatal("sudo validation stderr bypassed the dashboard command sink")
-	}
-}
-
-func TestCancelledPasswordPromptMapsToRunCancellation(t *testing.T) {
+func TestCancelledSudoAuthenticationMapsToRunCancellation(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		run  func() error
@@ -128,9 +101,9 @@ func TestCancelledPasswordPromptMapsToRunCancellation(t *testing.T) {
 			release := BeginRun()
 			defer release()
 			defer SetSudoProbeForTest(func(context.Context) error { return errors.New("cold") })()
-			defer SetSudoPasswordForTest(func() ([]byte, error) {
+			defer SetSudoAuthenticateForTest(func(context.Context) error {
 				Cancel()
-				return nil, reporting.ErrPromptCancelled
+				return reporting.ErrPromptCancelled
 			})()
 			resetSudoThrottleForTest()
 			defer resetSudoThrottleForTest()
@@ -139,42 +112,6 @@ func TestCancelledPasswordPromptMapsToRunCancellation(t *testing.T) {
 				t.Fatalf("error = %v, want ErrCancelled", err)
 			}
 		})
-	}
-}
-
-func TestManagedSudoUsesAskpassWithoutAuthenticationOnCommandStdin(t *testing.T) {
-	if runtime.GOOS == types.OSWindows {
-		t.Skip("no sudo on windows")
-	}
-	defer reporting.Set(&sudoInlineReporter{})()
-	defer SetSudoProbeForTest(func(context.Context) error { return nil })()
-	resetSudoThrottleForTest()
-	defer resetSudoThrottleForTest()
-	for _, cmd := range []types.Command{
-		{Exec: "chpasswd", Elevated: true, Stdin: "target input\n"},
-		{Exec: "makepkg", AsUser: "builder", Stdin: "target input\n"},
-	} {
-		command, err := commandForRun(cmd)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := []string{"sudo", "-A", "--", cmd.Exec}
-		if cmd.AsUser != "" {
-			want = []string{"sudo", "-A", "-u", cmd.AsUser, "--", cmd.Exec}
-		}
-		if !slices.Equal(command.Args, want) || command.Stdin != nil {
-			t.Fatalf("managed sudo = %q, stdin %T; want %q with no authentication input", command.Args, command.Stdin, want)
-		}
-	}
-}
-
-func TestPasswordInputIsOnlyANewlineTerminatedPassword(t *testing.T) {
-	t.Parallel()
-
-	password := []byte("correct horse battery staple")
-	input := passwordInput(password)
-	if got, want := string(input), "correct horse battery staple\n"; got != want {
-		t.Fatalf("password input = %q, want %q", got, want)
 	}
 }
 
@@ -243,7 +180,7 @@ func TestSudoProbeIsThrottledWhileCold(t *testing.T) {
 	}
 }
 
-// A cold probe authenticates once through the controlled password path. The
+// A cold probe authenticates once through sudo itself. The
 // actual commands remain captured, so raw package and user-management output
 // cannot collide with the dashboard.
 func TestColdProbeAuthenticatesOnceAndKeepsCommandsCaptured(t *testing.T) {
@@ -255,11 +192,10 @@ func TestColdProbeAuthenticatesOnceAndKeepsCommandsCaptured(t *testing.T) {
 		return errors.New("a password is required")
 	})()
 	var authentications int
-	defer SetSudoPasswordForTest(func() ([]byte, error) {
+	defer SetSudoAuthenticateForTest(func(context.Context) error {
 		authentications++
-		return []byte("test password"), nil
+		return nil
 	})()
-	defer SetSudoValidateForTest(func(context.Context, []byte) error { return nil })()
 	resetSudoThrottleForTest()
 	defer resetSudoThrottleForTest()
 
@@ -285,72 +221,13 @@ func TestColdProbeAuthenticatesOnceAndKeepsCommandsCaptured(t *testing.T) {
 	}
 }
 
-func TestPromptedPasswordIsReusedBySeparateManagedSudo(t *testing.T) {
-	if runtime.GOOS == types.OSWindows {
-		t.Skip("no sudo on windows")
-	}
-
-	defer reporting.Set(&sudoInlineReporter{})()
-	defer SetSudoProbeForTest(func(context.Context) error { return errors.New("cold") })()
-	var prompts int
-	var validations int
-	defer SetSudoPasswordForTest(func() ([]byte, error) {
-		prompts++
-		return []byte("test password"), nil
-	})()
-	defer SetSudoValidateForTest(func(context.Context, []byte) error {
-		validations++
-		return nil
-	})()
-	resetSudoThrottleForTest()
-	defer resetSudoThrottleForTest()
-
-	if err := ensureSudoCredentials(); err != nil {
-		t.Fatalf("warming for self-escalating command: %v", err)
-	}
-	for range 2 {
-		command, err := commandForRun(types.Command{Exec: "dscl", Elevated: true})
-		if err != nil {
-			t.Fatalf("commandForRun: %v", err)
-		}
-		if !slices.Equal(command.Args, []string{"sudo", "-A", "--", "dscl"}) || command.Stdin != nil {
-			t.Fatalf("managed command argv = %q, want askpass sudo with no authentication input", command.Args)
-		}
-	}
-	if prompts != 1 {
-		t.Fatalf("password prompts = %d, want the run-scoped password reused", prompts)
-	}
-	if validations != 1 {
-		t.Fatalf("password validations = %d, want one", validations)
-	}
-}
-
-func TestRunLifecycleErasesCachedSudoPassword(t *testing.T) {
-	resetSudoThrottleForTest()
-	defer resetSudoThrottleForTest()
-
-	cacheSudoPassword([]byte("temporary secret"))
-	release := BeginRun()
-	if password := cachedSudoPassword(); len(password) != 0 {
-		zeroBytes(password)
-		t.Fatal("BeginRun retained a password from an earlier run")
-	}
-
-	cacheSudoPassword([]byte("current run secret"))
-	release()
-	if password := cachedSudoPassword(); len(password) != 0 {
-		zeroBytes(password)
-		t.Fatal("run release retained the current run password")
-	}
-}
-
 func TestSudoAuthenticationFailureStopsTheCommand(t *testing.T) {
 	if runtime.GOOS == types.OSWindows {
 		t.Skip("no sudo on windows")
 	}
 
 	defer SetSudoProbeForTest(func(context.Context) error { return errors.New("cold") })()
-	defer SetSudoPasswordForTest(func() ([]byte, error) { return nil, errors.New("denied") })()
+	defer SetSudoAuthenticateForTest(func(context.Context) error { return errors.New("denied") })()
 	resetSudoThrottleForTest()
 	defer resetSudoThrottleForTest()
 
@@ -366,7 +243,7 @@ func TestNoTerminalLeavesCommandScopedNopasswdPathAvailable(t *testing.T) {
 	}
 
 	defer SetSudoProbeForTest(func(context.Context) error { return errors.New("cold") })()
-	defer SetSudoPasswordForTest(func() ([]byte, error) { return nil, errNoSudoTerminal })()
+	defer SetSudoAuthenticateForTest(func(context.Context) error { return errNoSudoTerminal })()
 	resetSudoThrottleForTest()
 	defer resetSudoThrottleForTest()
 
@@ -456,5 +333,40 @@ func TestSudoProbeDoesNotHoldTheLockAfterReturning(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("sudoValidateMu was still held after the probe returned")
+	}
+}
+
+// sudo keys its record to the session, so a command given its own session has
+// to authenticate again. That was one prompt per package.
+func TestDashboardSudoUsesTheRecordAndNeverPromptsOutOfSight(t *testing.T) {
+	if runtime.GOOS == types.OSWindows {
+		t.Skip("no sudo on windows")
+	}
+	defer reporting.Set(&sudoInlineReporter{})()
+	defer SetSudoProbeForTest(func(context.Context) error { return errors.New("cold") })()
+	var authentications int
+	defer SetSudoAuthenticateForTest(func(context.Context) error { authentications++; return nil })()
+	resetSudoThrottleForTest()
+	defer resetSudoThrottleForTest()
+
+	for _, tt := range []struct {
+		cmd  types.Command
+		want []string
+	}{
+		{types.Command{Exec: "pacman", Elevated: true, Stdin: "input"}, []string{"sudo", "-n", "--", "pacman"}},
+		{types.Command{Exec: "makepkg", AsUser: "builder"}, []string{"sudo", "-n", "-u", "builder", "--", "makepkg"}},
+		// A popup has its own terminal, so sudo prompts there, in view.
+		{types.Command{Exec: "passwd", Elevated: true, Interactive: true}, []string{"sudo", "--", "passwd"}},
+	} {
+		command, err := commandForRun(tt.cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(command.Args, tt.want) {
+			t.Errorf("argv = %q, want %q", command.Args, tt.want)
+		}
+	}
+	if authentications != 1 {
+		t.Errorf("authentications = %d, want 1", authentications)
 	}
 }
