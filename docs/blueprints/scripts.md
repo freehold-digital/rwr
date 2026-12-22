@@ -241,19 +241,18 @@ ignores `asUser`, with a warning naming the account that was dropped.
 ### Scripts that call sudo themselves
 
 A script does not need `elevated: true` to call `sudo` inside its own content.
-RWR installs a managed askpass bridge for every script:
+In the dashboard:
 
-- The first script that invokes `sudo` asks through RWR's masked password
-  prompt if the sudo cache is cold. Later scripts, child sessions, and popup
-  terminals reuse the password the operator already typed, as long as the run
-  is active.
-- A script that never invokes `sudo` runs without asking for a password and
-  does not require `sudo` to be installed.
-- An explicit `sudo -n` inside a script stays noninteractive, as its caller
-  requested.
-- An explicitly `interactive: true` script keeps direct terminal control: a
-  `sudo` it resolves from `PATH` still uses the managed bridge, while an
-  absolute-path `sudo` prompts in the terminal that the script owns.
+- The first `sudo` call opens a popup if `sudo` needs authentication. Later
+  calls use `sudo`'s own timer. RWR does not store the password.
+- A script that never calls `sudo` runs without a prompt and does not require
+  `sudo` to be installed.
+- An explicit `sudo -n` stays noninteractive.
+- An `interactive: true` script has its own terminal, so `sudo` prompts there.
+- Call `sudo` by name, not by absolute path. RWR cannot show the prompt of a
+  captured script that calls `/usr/bin/sudo`.
+
+With `--no-tui`, `sudo` prompts on the terminal as usual.
 
 If a script misbehaves, run RWR with `--debug` to see each command and its
 output, or open an issue at

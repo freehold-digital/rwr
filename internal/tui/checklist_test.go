@@ -214,13 +214,9 @@ func TestPrompting_ReengagesLiveProcessorFollow(t *testing.T) {
 			m := New(mustTheme("rwr"), plan, reporting.NewStore(10), false, "")
 			m.width, m.height = 100, 30
 			m.apply(reporting.ProcStarted{Processor: "packages"})
-			m.cursor, m.pinned, m.scrollOffset = 0, true, 12
 			m.apply(reporting.ProcFinished{Processor: "packages"})
 			m.apply(reporting.ProcStarted{Processor: "users"})
-			if m.cursor != 0 {
-				t.Fatal("test setup did not preserve the pinned packages viewport")
-			}
-
+			m.cursor, m.pinned, m.scrollOffset = 0, true, 12
 			m.apply(tc.event)
 			if m.pinned || m.cursor != 1 || m.scrollOffset != 0 {
 				t.Fatalf("prompt did not resume live follow: pinned=%v cursor=%d scroll=%d", m.pinned, m.cursor, m.scrollOffset)

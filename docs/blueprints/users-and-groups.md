@@ -47,7 +47,7 @@ groups:
 See [Fields Common to Every Blueprint](common-fields.md) for `profiles`,
 `import`, `interactive`, and the rule that an unknown key is an error.
 
-Ordinary user-management commands such as macOS `dscl` do not take over the terminal because the run uses the interactive TUI. RWR collects required sudo authentication through a masked dashboard prompt and keeps command output inside the dashboard. Headless runs fall back to RWR's masked terminal prompt. Set `interactive: true` on an entry only when its account-management command needs direct terminal interaction.
+User-management commands run inside the dashboard, whatever the global `--interactive` flag is. If `sudo` needs authentication, it asks in a popup. Set `interactive: true` on an entry only when its account-management command needs direct terminal interaction.
 
 ## Actions
 

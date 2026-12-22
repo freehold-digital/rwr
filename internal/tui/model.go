@@ -148,6 +148,7 @@ type Model struct {
 	scopeAll     bool // a: all-processor log scope instead of the selected one
 	changesOnly  bool // c: dry-run summary hides already-present rows
 	lastLogLines int  // log capacity of the last rendered panel
+	liveRow      int  // checklist row of the running section, set at render
 
 	// halt is the pending interactive-halt request while state == Prompting.
 	halt            *reporting.HaltReq
@@ -263,10 +264,13 @@ func (m *Model) apply(e reporting.Event) tea.Cmd {
 				m.procs[i].State = ProcRunning
 				m.procs[i].Started = time.Now()
 			}
+			// A pin holds only within the section it was made in. When the run
+			// moves on, so does the log: a stray click or scroll must not
+			// leave it showing a finished section for the rest of the run.
 			m.live = i
-			if !m.pinned {
-				m.cursor = i
-			}
+			m.cursor = i
+			m.pinned = false
+			m.scrollOffset = 0
 		}
 	case reporting.ProcFinished:
 		if i, ok := m.order[ev.Processor]; ok {
@@ -771,11 +775,13 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "pgup":
 		m.pinned = true
 		m.scrollOffset += m.panelLogLines()
-	case "pgdn":
-		m.pinned = true
+	case "pgdown":
 		m.scrollOffset -= m.panelLogLines()
-		if m.scrollOffset < 0 {
+		if m.scrollOffset <= 0 {
+			// Back at the bottom: follow again, as the wheel does.
 			m.scrollOffset = 0
+			m.pinned = false
+			m.cursor = m.live
 		}
 	case "home":
 		m.pinned = true

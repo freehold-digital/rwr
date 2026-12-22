@@ -18,7 +18,7 @@ type windowsPopupPTY struct {
 	process *os.Process
 }
 
-func startPopupPTY(ctx context.Context, cmd *exec.Cmd, width, height int) (popupPTY, error) {
+func startPopupPTY(ctx context.Context, cmd *exec.Cmd, width, height int, _ bool) (popupPTY, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

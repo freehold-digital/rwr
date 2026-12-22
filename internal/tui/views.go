@@ -175,13 +175,14 @@ func (m *Model) promptContentWidth() int {
 }
 
 func (m *Model) viewPromptDialog(background, body string, cursorOffset *tea.Position) (string, *tea.Cursor) {
+	return m.viewDialog(background, body, cursorOffset, m.promptContentWidth())
+}
+
+// viewDialog draws body in a box whose inside is contentWidth columns.
+func (m *Model) viewDialog(background, body string, cursorOffset *tea.Position, contentWidth int) (string, *tea.Cursor) {
 	width, height := m.width, m.height
 	if height <= 0 {
 		height = 24
-	}
-	modalWidth := min(62, width-4)
-	if modalWidth < 28 {
-		modalWidth = max(12, width-2)
 	}
 
 	border := lipgloss.DoubleBorder()
@@ -192,7 +193,7 @@ func (m *Model) viewPromptDialog(background, body string, cursorOffset *tea.Posi
 		Border(border).
 		BorderForeground(lipgloss.Color(m.theme.Modal)).
 		Padding(1, 2).
-		Width(modalWidth - 2).
+		Width(contentWidth + 6). // borders and padding
 		Render(body)
 
 	// Remove the dashboard's individual color escapes before dimming it so
@@ -296,6 +297,12 @@ func (m *Model) viewStrip() string {
 // full row either way.
 func (m *Model) viewCollapsed() []string {
 	var lines []string
+	m.liveRow = -1
+	defer func() {
+		if m.liveRow < 0 {
+			m.liveRow = len(lines) // nothing running: older rows go first
+		}
+	}()
 	var done []string
 	var doneDur time.Duration
 	for i, proc := range m.procs {
@@ -330,6 +337,7 @@ func (m *Model) viewCollapsed() []string {
 			}
 		case ProcRunning:
 			if m.expanded {
+				m.liveRow = len(lines)
 				lines = append(lines, row(style(m.theme.Muted).Render(time.Since(proc.Started).Round(time.Second).String())))
 				// Provider lanes nest under their processor's checklist row:
 				//   ⠧ packages        12s
@@ -403,7 +411,11 @@ func (m *Model) viewPanel(height int) string {
 	_, borderStyle := m.glyphFor(proc.State)
 
 	var b strings.Builder
-	b.WriteString(" " + m.logContextLabel(proc) + "\n")
+	// The style width includes both borders, and every line has a leading
+	// space. One column more and lipgloss wraps the line, which pushes the
+	// newest log lines off the bottom of the screen.
+	lineWidth := m.width - 5
+	b.WriteString(" " + display.Truncate(m.logContextLabel(proc), lineWidth) + "\n")
 	laneCount := 0
 	if !m.expanded {
 		laneRows := m.laneRows(proc)
@@ -416,7 +428,7 @@ func (m *Model) viewPanel(height int) string {
 	// Log viewport: the per-processor view, with global filters on top.
 	logLines := m.filteredLines(height - laneCount - 3)
 	for _, line := range logLines {
-		b.WriteString(" " + display.Truncate(line, m.width-4) + "\n")
+		b.WriteString(" " + display.Truncate(line, lineWidth) + "\n")
 	}
 
 	border := lipgloss.RoundedBorder()
@@ -713,6 +725,8 @@ func (m *Model) viewRunning() string {
 			collapsed = collapsed[:len(collapsed)-1]
 			excess--
 		}
+	} else {
+		collapsed = m.fitChecklist(collapsed)
 	}
 	for _, line := range collapsed {
 		b.WriteString(line + "\n")
@@ -761,6 +775,33 @@ func (m *Model) viewRunning() string {
 	}
 	b.WriteString(m.viewHelp(m.height < 20))
 	return b.String()
+}
+
+// minPanelHeight is the smallest log panel: borders, label and three lines.
+const minPanelHeight = 6
+
+// fitChecklist drops checklist rows until the smallest log panel fits, so the
+// log's newest lines never fall off the screen. Pending rows at the end go
+// first, then the rows above the running section, then its last lanes. The
+// running section's own row stays.
+func (m *Model) fitChecklist(lines []string) []string {
+	excess := len(lines) - max(0, m.height-4-minPanelHeight)
+	if excess <= 0 {
+		return lines
+	}
+	pending := 0
+	if m.expanded {
+		for i := len(m.procs) - 1; i >= 0 && m.procs[i].State == ProcPending; i-- {
+			pending++
+		}
+	}
+	drop := min(excess, pending, len(lines))
+	lines = lines[:len(lines)-drop]
+	excess -= drop
+	above := min(excess, max(0, m.liveRow), len(lines))
+	lines = lines[above:]
+	excess -= above
+	return lines[:len(lines)-min(excess, max(0, len(lines)-1))]
 }
 
 // viewSummary: tabs per processor plus a failures tab, first and selected by

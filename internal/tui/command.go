@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/cvt"
+	"charm.land/lipgloss/v2"
 	"charm.land/log/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/freehold-digital/rwr/internal/reporting"
@@ -87,7 +87,7 @@ func (p *commandPopup) runClaimed(size popupSize) error {
 		return fmt.Errorf("terminal emulator has no closable input")
 	}
 	defer closePopupIO(inputPipe)
-	child, err := startPopupPTY(p.ctx, cmd, size.width, size.height)
+	child, err := startPopupPTY(p.ctx, cmd, size.width, size.height, p.req.SudoAuth)
 	if err != nil {
 		return err
 	}
@@ -190,7 +190,20 @@ func (p *commandPopup) runClaimed(size popupSize) error {
 		}
 		writer.Flush()
 	}()
-	err = child.Wait()
+	if p.req.SudoAuth {
+		// sudo runs as root, so RWR cannot kill it. While it waits on a
+		// fingerprint reader it would hold a cancelled popup open until the
+		// reader times out, so reap it in the background instead.
+		waited := make(chan error, 1)
+		go func() { waited <- child.Wait() }()
+		select {
+		case err = <-waited:
+		case <-p.ctx.Done():
+			return reporting.ErrPromptCancelled
+		}
+	} else {
+		err = child.Wait()
+	}
 	select {
 	case <-outputDone:
 	case <-time.After(500 * time.Millisecond):
@@ -234,8 +247,12 @@ func (m *Model) commandKey(msg tea.Msg) {
 
 func (m *Model) viewCommandDialog(background string) (string, *tea.Cursor) {
 	p := m.command
-	body := style(m.theme.Modal).Bold(true).Render("INTERACTIVE TOOL · "+sanitizePromptText(filepath.Base(p.req.Cmd.Path))) + "\n\n" +
-		p.terminal.Render() + "\n\n" + style(m.theme.Subtext).Render("Input goes to this tool · Ctrl-C cancel")
 	pos := p.terminal.CursorPosition()
-	return m.viewPromptDialog(background, body, &tea.Position{X: pos.X, Y: pos.Y + 2})
+	screen := fitScreen(p.terminal.Render(), pos.Y)
+	title, hint := m.popupHeading(p.req, screen)
+	body := style(m.theme.Modal).Bold(true).Render(title) + "\n\n" +
+		screen + "\n\n" + style(m.theme.Subtext).Render(hint)
+	// The box fits what it shows; it never needs more than the tool's terminal.
+	contentWidth := min(m.promptContentWidth(), max(minPopupWidth, lipgloss.Width(body), pos.X+1))
+	return m.viewDialog(background, body, &tea.Position{X: pos.X, Y: pos.Y + 2}, contentWidth)
 }

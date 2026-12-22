@@ -579,30 +579,6 @@ func TestCreateUser_InteractiveOverrideFalse(t *testing.T) {
 	}
 }
 
-func TestCreateUser_InteractiveNilUsesGlobal(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Skipping on Windows")
-	}
-
-	system.SetDryRun(true)
-	defer system.SetDryRun(false)
-
-	// Global interactive is true, no override
-	config := newTestInitConfig()
-	config.Variables.Flags.Interactive = true
-
-	user := types.User{
-		Name:        "defaultuser",
-		Action:      "create",
-		Interactive: nil,
-	}
-
-	err := createUser(user, config)
-	if err != nil {
-		t.Errorf("createUser with nil interactive (global true) failed: %v", err)
-	}
-}
-
 func TestModifyUser_InteractiveOverride(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Skipping on Windows")

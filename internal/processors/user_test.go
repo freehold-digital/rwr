@@ -81,6 +81,70 @@ func platform(t *testing.T, goos string, exists bool, haveSysadminctl bool, stdo
 	return rec
 }
 
+// These tools never prompt. Handing them a terminal opens a popup with its own
+// sudo session, which asks the operator again for every account and service.
+func TestAccountAndServiceCommandsStayCapturedByDefault(t *testing.T) {
+	config := newTestInitConfig()
+	config.Variables.Flags.Interactive = true
+	yes := true
+	for name, run := range map[string]func(*bool) error{
+		"create user": func(i *bool) error { return createUserLinux(types.User{Name: "alice", Interactive: i}, config) },
+		"converge user": func(i *bool) error {
+			return convergeUserLinux(types.User{Name: "alice", Shell: "/bin/sh", Interactive: i}, config)
+		},
+		"modify user": func(i *bool) error {
+			return modifyUserLinux(types.User{Name: "alice", NewShell: "/bin/sh", Interactive: i}, config)
+		},
+		"service": func(i *bool) error {
+			return processLinuxService(types.Service{Name: "sshd", Action: "start", Elevated: true, Interactive: i}, &types.OSInfo{}, config)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, interactive := range []*bool{nil, &yes} {
+				rec := platform(t, "linux", name != "create user", false, "")
+				if err := run(interactive); err != nil {
+					t.Fatal(err)
+				}
+				ran := 0
+				for _, call := range rec.Calls {
+					if !call.Elevated {
+						continue // a lookup, such as getent
+					}
+					ran++
+					if want := interactive != nil; call.Interactive != want {
+						t.Errorf("%v: interactive = %v, want %v", call, call.Interactive, want)
+					}
+				}
+				if ran == 0 {
+					t.Fatal("no elevated command recorded")
+				}
+			}
+		})
+	}
+}
+
+// A restart is a stop and a start; both keep the entry's interactive setting.
+func TestServiceRestartKeepsInteractive(t *testing.T) {
+	yes := true
+	for name, restart := range map[string]func(types.Service) error{
+		"macos":   func(s types.Service) error { return processMacOSService(s, &types.OSInfo{}, newTestInitConfig()) },
+		"windows": func(s types.Service) error { return processWindowsService(s, &types.OSInfo{}, newTestInitConfig()) },
+	} {
+		rec := platform(t, "linux", true, false, "")
+		if err := restart(types.Service{Name: "svc", Action: "restart", Interactive: &yes}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(rec.Calls) != 2 {
+			t.Fatalf("%s: %d commands, want stop and start", name, len(rec.Calls))
+		}
+		for _, call := range rec.Calls {
+			if !call.Interactive {
+				t.Errorf("%s: %v lost interactive", name, call.Args)
+			}
+		}
+	}
+}
+
 func argvs(rec *exectest.Recorder) [][]string {
 	out := make([][]string, 0, len(rec.Calls))
 	for _, c := range rec.Calls {

@@ -119,19 +119,16 @@ func setupCommandEnvironment(command *exec.Cmd, cmd types.Command) {
 // The latest probe result is cached briefly whether it was warm or cold. A
 // failed policy lookup is no more likely to change between adjacent packages
 // than a successful one, and retrying a ten-second timeout for every package
-// turns the bound into an unbounded run-level delay. Inline displays collect
-// cold credentials through a managed prompt; headless runs retain terminal input.
+// turns the bound into an unbounded run-level delay. A warm probe also renews
+// sudo's own timer, so a minute-old answer is still good.
 var (
 	sudoValidateMu sync.Mutex
 	sudoProbedAt   time.Time
 	sudoProbeWarm  bool
-	// Retained only for this run so separately-scoped sudo processes do not
-	// ask for the same password repeatedly. Callers receive disposable copies.
-	sudoRunPassword []byte
 )
 
 // ErrSudoAuthentication reports that a command requiring sudo could not be
-// authenticated through the controlled masked prompt.
+// authenticated.
 var ErrSudoAuthentication = errors.New("sudo authentication failed")
 
 var errNoSudoTerminal = errors.New("sudo credentials are not cached and no terminal is available")
@@ -148,19 +145,26 @@ func mayPromptForSudo(cmd types.Command) bool {
 	return cmd.Elevated || cmd.AsUser != "" || cmd.Escalates || cmd.MayEscalate
 }
 
+// needsSudoBeforeStart covers commands that call sudo themselves. Elevated
+// ones are authenticated by commandForRun, and a dashboard popup is its own
+// terminal, where sudo asks directly.
+func needsSudoBeforeStart(cmd types.Command) bool {
+	return cmd.Escalates && !cmd.Elevated && cmd.AsUser == "" &&
+		(!cmd.Interactive || !reporting.SupportsInlinePrompts())
+}
+
 // sudoRequired distinguishes commands RWR itself must manage authentication for
 // from commands that only gain a nested-sudo safety net. A required-command
 // bridge failure fails the command; an optional one degrades to no bridge, so
-// a script that never calls sudo still runs when askpass setup fails.
+// a script that never calls sudo still runs when bridge setup fails.
 func sudoRequired(cmd types.Command) bool {
 	return cmd.Elevated || cmd.AsUser != "" || cmd.Escalates
 }
 
 // sudoCredentialsCached reports whether sudo would run without asking.
 //
-// It never prompts. A cold result is handled separately by the controlled
-// masked authentication path, and only for a command known to need or invoke
-// sudo. Homebrew formulae are classified before this point and never reach it.
+// It never prompts. A cold result is handled separately by letting sudo ask
+// the operator, and only for a command known to need or invoke sudo. Homebrew formulae are classified before this point and never reach it.
 //
 // sudoProbeArgs is the probe rwr runs. -n is the whole contract: it makes sudo
 // answer from the credential cache or fail, and never prompt. Losing it would
@@ -184,46 +188,21 @@ var sudoProbe = func(ctx context.Context) error {
 	return exec.CommandContext(ctx, sudoProbeArgs[0], sudoProbeArgs[1:]...).Run() // #nosec G204 -- fixed argv, not input
 }
 
-func sudoValidationCommand(ctx context.Context, input []byte) *exec.Cmd {
-	command := exec.CommandContext(ctx, "sudo", "-S", "-p", "", "-v") // #nosec G204 -- fixed argv
-	command.Stdin = bytes.NewReader(input)
-	command.Stdout = io.Discard
-	if writer := reporting.CommandOutputWriter(reporting.SrcStderr); writer != nil {
-		command.Stderr = writer
-	} else {
-		command.Stderr = os.Stderr
-	}
-	return command
-}
-
-var sudoValidate = func(ctx context.Context, input []byte) error {
-	return sudoValidationCommand(ctx, input).Run()
-}
-
-var sudoPassword = func(ctx context.Context) ([]byte, error) { return requestSudoPassword(ctx, "sudo password") }
-var sudoRetryPassword = func(ctx context.Context) ([]byte, error) {
-	return requestSudoPassword(ctx, "sudo password — authentication failed; try again")
-}
-
-func requestSudoPassword(ctx context.Context, prompt string) ([]byte, error) {
+// sudoAuthenticate lets sudo authenticate the operator and start its own timer.
+//
+// sudo shows its fingerprint or password prompt itself, in a popup under the
+// dashboard or on the terminal when headless. RWR never stores a password. The
+// child stays in RWR's session: sudo keys its record to the session and
+// controlling terminal, so a new one would make the record useless to every
+// later command. In the popup, -S makes sudo use the popup rather than /dev/tty.
+var sudoAuthenticate = func(ctx context.Context) error {
+	args := []string{"-v"}
 	if reporting.SupportsInlinePrompts() {
-		return reporting.RequestSecretContext(ctx, prompt)
+		args = []string{"-S", "-v"}
+	} else if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return errNoSudoTerminal
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return nil, errNoSudoTerminal
-	}
-	var password []byte
-	err := reporting.WithTerminal(func() error {
-		_, _ = fmt.Fprint(os.Stderr, prompt+": ")
-		var err error
-		password, err = term.ReadPassword(int(os.Stdin.Fd()))
-		_, _ = fmt.Fprintln(os.Stderr)
-		if err != nil {
-			return fmt.Errorf("reading sudo password: %w", err)
-		}
-		return nil
-	})
-	return password, err
+	return reporting.RunSudoAuthentication(ctx, exec.CommandContext(ctx, "sudo", args...)) // #nosec G204 -- fixed argv
 }
 
 // SetSudoProbeForTest substitutes the probe and returns the restore func.
@@ -233,52 +212,24 @@ func SetSudoProbeForTest(probe func(context.Context) error) (restore func()) {
 	return func() { sudoProbe = previous }
 }
 
-func SetSudoPasswordForTest(prompt func() ([]byte, error)) (restore func()) {
-	previous, previousRetry := sudoPassword, sudoRetryPassword
-	wrapped := func(context.Context) ([]byte, error) { return prompt() }
-	sudoPassword, sudoRetryPassword = wrapped, wrapped
-	return func() { sudoPassword, sudoRetryPassword = previous, previousRetry }
-}
-
-func SetSudoValidateForTest(validate func(context.Context, []byte) error) (restore func()) {
-	previous := sudoValidate
-	sudoValidate = validate
-	return func() { sudoValidate = previous }
+// SetSudoAuthenticateForTest substitutes authentication and returns the restore func.
+func SetSudoAuthenticateForTest(authenticate func(context.Context) error) (restore func()) {
+	previous := sudoAuthenticate
+	sudoAuthenticate = authenticate
+	return func() { sudoAuthenticate = previous }
 }
 
 // resetSudoThrottleForTest clears the probe throttle so a test observes the
 // probe rather than a cached answer from an earlier one.
 func resetSudoThrottleForTest() {
-	resetSudoCredentials()
+	forgetSudoProbe()
 }
 
-func resetSudoCredentials() {
+func forgetSudoProbe() {
 	sudoValidateMu.Lock()
 	defer sudoValidateMu.Unlock()
 	sudoProbedAt = time.Time{}
 	sudoProbeWarm = false
-	zeroBytes(sudoRunPassword)
-	sudoRunPassword = nil
-}
-
-func cacheSudoPassword(password []byte) {
-	sudoValidateMu.Lock()
-	defer sudoValidateMu.Unlock()
-	zeroBytes(sudoRunPassword)
-	sudoRunPassword = append([]byte(nil), password...)
-}
-
-func cachedSudoPassword() []byte {
-	sudoValidateMu.Lock()
-	defer sudoValidateMu.Unlock()
-	return append([]byte(nil), sudoRunPassword...)
-}
-
-func clearSudoPassword() {
-	sudoValidateMu.Lock()
-	defer sudoValidateMu.Unlock()
-	zeroBytes(sudoRunPassword)
-	sudoRunPassword = nil
 }
 
 func sudoCredentialsCached() bool {
@@ -296,64 +247,60 @@ func sudoCredentialsCached() bool {
 	return sudoProbeWarm
 }
 
-func ensureSudoCredentials() error {
-	if sudoCredentialsCached() {
-		return nil
-	}
-	password, err := validatedSudoPassword()
-	if err != nil {
-		return err
-	}
-	zeroBytes(password)
-	markSudoWarm()
-	return nil
-}
-
+// sudoAuthenticationMu keeps concurrent commands from each asking.
 var sudoAuthenticationMu sync.Mutex
 
-func validatedSudoPassword() ([]byte, error) { return validatedSudoPasswordContext(RunContext()) }
+func ensureSudoCredentials() error { return ensureSudoCredentialsContext(RunContext()) }
 
-func validatedSudoPasswordContext(ctx context.Context) ([]byte, error) {
+func ensureSudoCredentialsContext(ctx context.Context) error {
 	sudoAuthenticationMu.Lock()
 	defer sudoAuthenticationMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		if Cancelled() {
-			return nil, ErrCancelled
+			return ErrCancelled
 		}
-		return nil, err
+		return err
 	}
-	if password := cachedSudoPassword(); len(password) != 0 {
-		return password, nil
+	if sudoCredentialsCached() {
+		return nil
 	}
-	var last error
-	for attempt := 0; attempt < 3; attempt++ {
-		prompt := sudoPassword
-		if attempt > 0 {
-			prompt = sudoRetryPassword
-		}
-		password, err := prompt(ctx)
-		if err != nil {
-			if Cancelled() && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-				return nil, ErrCancelled
-			}
-			return nil, err
-		}
-		input := passwordInput(password)
-		err = sudoValidate(ctx, input)
-		zeroBytes(input)
-		if err == nil {
-			cacheSudoPassword(password)
-			return password, nil
-		}
-		zeroBytes(password)
-		clearSudoPassword()
-		last = err
+	if err := sudoAuthenticate(ctx); err != nil {
 		if Cancelled() {
-			return nil, ErrCancelled
+			return ErrCancelled
 		}
+		return err
 	}
-	return nil, last
+	markSudoWarm()
+	return nil
 }
+
+// keepSudoFresh renews sudo's timer while a command that calls sudo itself is
+// running. A long AUR build or cask download would otherwise outlive the timer
+// and prompt underneath the dashboard. It never prompts and stops with the
+// command.
+func keepSudoFresh(cmd types.Command) (stop func()) {
+	if !cmd.Escalates || cmd.Interactive || runtime.GOOS == "windows" {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(RunContext())
+	go func() {
+		ticker := time.NewTicker(sudoRefreshInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := sudoProbe(ctx); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	return cancel
+}
+
+var sudoRefreshInterval = time.Minute
 
 func markSudoWarm() {
 	sudoValidateMu.Lock()
@@ -362,41 +309,35 @@ func markSudoWarm() {
 	sudoValidateMu.Unlock()
 }
 
-func passwordInput(password []byte) []byte {
-	input := make([]byte, 0, len(password)+1)
-	input = append(input, password...)
-	input = append(input, '\n')
-	return input
-}
-
-func zeroBytes(value []byte) {
-	for i := range value {
-		value[i] = 0
-	}
-}
-
 func commandForRun(cmd types.Command) (*exec.Cmd, error) {
 	if runtime.GOOS == "windows" || (!cmd.Elevated && cmd.AsUser == "") {
 		return buildCommand(cmd), nil
+	}
+	inline := reporting.SupportsInlinePrompts()
+	if inline && cmd.Interactive {
+		// A popup is a separate terminal with its own sudo record, so sudo
+		// asks inside the popup, where the operator can see it.
+		return withSudoPrompt(buildCommand(cmd)), nil
 	}
 	if err := ensureSudoCredentials(); err != nil {
 		if errors.Is(err, errNoSudoTerminal) {
 			return buildCommand(cmd), nil
 		}
-		return nil, fmt.Errorf("%w: %v", ErrSudoAuthentication, err)
+		return nil, fmt.Errorf("%w: %w", ErrSudoAuthentication, err)
 	}
 	command := buildCommand(cmd)
-	if reporting.SupportsInlinePrompts() {
-		// Always let this sudo process request the cached password through
-		// askpass. Preloading -S input into a PTY loses it when sudo flushes
-		// the terminal; a warm ticket instead passes it to the target's stdin.
-		command.Args[1] = "-A"
-	} else if term.IsTerminal(int(os.Stdin.Fd())) {
-		// Headless sudo owns its normal password input on /dev/tty. Never
-		// mix authentication bytes with input intended for the command.
-		command.Args = append(command.Args[:1], command.Args[2:]...)
+	if !inline && term.IsTerminal(int(os.Stdin.Fd())) {
+		return withSudoPrompt(command), nil
 	}
+	// Under the dashboard -n stays: sudo uses its record or fails with a
+	// message, and can never prompt where nobody can see it.
 	return command, nil
+}
+
+// withSudoPrompt drops -n so sudo may use the terminal it runs on.
+func withSudoPrompt(command *exec.Cmd) *exec.Cmd {
+	command.Args = append(command.Args[:1], command.Args[2:]...)
+	return command
 }
 
 // commandExecutionError preserves the useful part of a failed command's
@@ -530,8 +471,8 @@ func scrubCommandText(text string, commandSecrets []string) string {
 }
 
 // runOnTerminal routes tool interaction through the shared popup API.
-func runOnTerminal(command *exec.Cmd, secrets []string, bridge *sudoBridge, diagnostic io.Writer) error {
-	return reporting.RunInteractiveCommandWithDiagnostics(RunContext(), command, secrets, false, diagnostic, bridge.Started)
+func runOnTerminal(command *exec.Cmd, secrets []string, diagnostic io.Writer) error {
+	return reporting.RunInteractiveCommandWithDiagnostics(RunContext(), command, secrets, false, diagnostic, nil)
 }
 
 // dryRunMode controls whether commands are actually executed.
@@ -580,11 +521,11 @@ func runCommand(cmd types.Command, debug bool) error {
 	bridge, bridgeErr := installSudoBridge(command, cmd)
 	if bridgeErr != nil {
 		if sudoRequired(cmd) {
-			return fmt.Errorf("sudo askpass setup: %w", bridgeErr)
+			return fmt.Errorf("sudo bridge setup: %w", bridgeErr)
 		}
 		// Optional nested sudo degrades to no bridge: the script then runs
-		// without managed askpass and only fails if it actually calls sudo.
-		log.Warnf("Sudo askpass setup failed; continuing without it: %v", bridgeErr)
+		// without the bridge and only fails if it actually calls sudo.
+		log.Warnf("Sudo bridge setup failed; continuing without it: %v", bridgeErr)
 		bridge = nil
 	}
 	defer bridge.Close()
@@ -595,7 +536,7 @@ func runCommand(cmd types.Command, debug bool) error {
 		// os.Stdin instead would hang waiting for a human.
 		command.Stdin = strings.NewReader(cmd.Stdin)
 	}
-	if cmd.Escalates && !cmd.Elevated && cmd.AsUser == "" {
+	if needsSudoBeforeStart(cmd) {
 		if err := ensureSudoCredentials(); err != nil {
 			if Cancelled() {
 				return ErrCancelled
@@ -606,12 +547,15 @@ func runCommand(cmd types.Command, debug bool) error {
 		}
 	}
 
+	// Only after authentication: a renewal that finds no record stops.
+	defer keepSudoFresh(cmd)()
+
 	if cmd.Interactive {
 		stderrTail := &tailBuffer{}
 		// Tool-owned prompts use the dashboard's private terminal popup.
 		// Headless runs retain direct terminal interaction. Per-item
 		// interactive: true uses this path too.
-		if err := runOnTerminal(command, cmd.Secrets, bridge, stderrTail); err != nil {
+		if err := runOnTerminal(command, cmd.Secrets, stderrTail); err != nil {
 			// An interactive command reaches the terminal directly, so a
 			// cancelled one comes back as its kill status rather than through
 			// the context. Without this it reports "signal: killed" and gets
@@ -656,7 +600,7 @@ func runCommand(cmd types.Command, debug bool) error {
 
 	flushCredentialOutput := protectCredentialOutput(command, cmd.Secrets)
 	defer flushCredentialOutput()
-	if err := bridge.Run(command); err != nil {
+	if err := command.Run(); err != nil {
 		// A command killed by cancellation exits non-zero like any failure.
 		// Reporting it as one would fill the summary with "signal: killed"
 		// for work the operator deliberately stopped.
@@ -689,7 +633,7 @@ func runCommandOutput(cmd types.Command, debug bool) (string, error) {
 		log.Infof("[DRY-RUN] Would execute: %s %s", cmd.Exec, strings.Join(cmd.LogArgs(), " "))
 		return "", nil
 	}
-	if cmd.Escalates && !cmd.Elevated && cmd.AsUser == "" {
+	if needsSudoBeforeStart(cmd) {
 		if err := ensureSudoCredentials(); err != nil {
 			if Cancelled() {
 				return "", ErrCancelled
@@ -711,14 +655,15 @@ func runCommandOutput(cmd types.Command, debug bool) (string, error) {
 	bridge, bridgeErr := installSudoBridge(command, cmd)
 	if bridgeErr != nil {
 		if sudoRequired(cmd) {
-			return "", fmt.Errorf("sudo askpass setup: %w", bridgeErr)
+			return "", fmt.Errorf("sudo bridge setup: %w", bridgeErr)
 		}
 		// Optional nested sudo degrades to no bridge: the script then runs
-		// without managed askpass and only fails if it actually calls sudo.
-		log.Warnf("Sudo askpass setup failed; continuing without it: %v", bridgeErr)
+		// without the bridge and only fails if it actually calls sudo.
+		log.Warnf("Sudo bridge setup failed; continuing without it: %v", bridgeErr)
 		bridge = nil
 	}
 	defer bridge.Close()
+	defer keepSudoFresh(cmd)()
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -728,7 +673,7 @@ func runCommandOutput(cmd types.Command, debug bool) (string, error) {
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 
-	err = bridge.Run(command)
+	err = command.Run()
 	if err != nil {
 		if Cancelled() {
 			return "", ErrCancelled

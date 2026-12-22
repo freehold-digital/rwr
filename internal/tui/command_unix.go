@@ -21,7 +21,7 @@ type unixPopupPTY struct {
 	slave  *os.File
 }
 
-func startPopupPTY(ctx context.Context, cmd *exec.Cmd, width, height int) (popupPTY, error) {
+func startPopupPTY(ctx context.Context, cmd *exec.Cmd, width, height int, keepSession bool) (popupPTY, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -66,7 +66,13 @@ func startPopupPTY(ctx context.Context, cmd *exec.Cmd, width, height int) (popup
 	// Setsid creates the process group; combining it with Setpgid fails on
 	// real RWR commands, which already request a separate process group.
 	cmd.SysProcAttr.Setpgid, cmd.SysProcAttr.Pgid = false, 0
-	cmd.SysProcAttr.Setsid, cmd.SysProcAttr.Setctty, cmd.SysProcAttr.Ctty = true, true, 1
+	if keepSession {
+		// The popup is only this child's stdio. Its session and controlling
+		// terminal stay RWR's own.
+		cmd.SysProcAttr.Setpgid = true
+	} else {
+		cmd.SysProcAttr.Setsid, cmd.SysProcAttr.Setctty, cmd.SysProcAttr.Ctty = true, true, 1
+	}
 	if err := ctx.Err(); err != nil {
 		closePopupIO(p)
 		return nil, err

@@ -11,7 +11,8 @@ same popup behavior, cancellation handling, and headless fallback.
 | --- | --- |
 | Choices, text entry, masked credentials, confirmations | `reporting.RunForm(form)` |
 | Instructions while an asynchronous task runs, such as OAuth | `reporting.RunFormWithTask(form, task)` |
-| Administrator password | `reporting.RequestSecretContext(ctx, prompt)` |
+| Masked credential outside a form | `reporting.RequestSecretContext(ctx, prompt)` |
+| `sudo` authentication | `reporting.RunSudoAuthentication(ctx, command)`, called only by `internal/system` |
 | File overwrite with diff and apply-to-all choices | `reporting.RequestConfirmationAllWithDetails(prompt, details)` |
 | External tool with its own prompts, such as MFA | `reporting.RunInteractiveCommand(ctx, command, secrets, private)` |
 
@@ -19,16 +20,29 @@ Forms render inside the dashboard's modal frame and use its colors. Esc or Ctrl-
 cancels a form. A waiting task receives a canceled context and must stop its
 network requests. Form submission never quits the parent dashboard.
 
-When dialogs overlap, masked administrator entry takes priority over confirmations
+When dialogs overlap, masked credential entry takes priority over confirmations
 and forms for both rendering and keyboard/paste input. Closing a dialog restores
 any waiting interaction underneath it. OAuth completion cannot hide a pending
-administrator password prompt.
+masked credential prompt.
 
-A successful sudo readiness probe does not guarantee reusable authorization for later commands. A command can use a different session or popup TTY. Under the dashboard, sudo uses managed askpass instead of disabling password entry with `-n`.
+## sudo
 
-If sudo needs a password, the masked popup appears. A valid ticket or password-free policy needs no extra prompt. After startup, the bridge binds access to the actual child session for both captured and interactive execution.
+RWR never reads, stores, or forwards the administrator password. `sudo` authenticates the operator and keeps its own timer. RWR uses that timer.
 
-Command input stays separate from askpass authentication. Each run starts with fresh readiness state.
+Before a command that needs `sudo`, RWR runs `sudo -n -v`, which checks the timer without a prompt. RWR trusts the result for one minute. If `sudo` needs authentication, RWR runs `sudo -S -v` in a popup. The popup shows the text that `sudo` prints and an icon for the method. Supported methods are fingerprint, security key, face, smart card, one-time code, and password. RWR recognizes the method from English prompt text. Other text gets a generic icon.
+
+`sudo` ties its timer to the terminal and session. The authentication popup and all captured commands therefore stay in RWR's session. Do not start them with `Setsid`: each command then needs its own authentication.
+
+Captured commands run as `sudo -n`, so `sudo` cannot prompt where the operator cannot see it. For a script or package helper that calls `sudo` itself, RWR puts a `sudo` wrapper first in `PATH`. The wrapper asks RWR to open the popup when the timer expires. No password passes through the wrapper.
+
+An `interactive: true` command has a separate terminal session in its popup. `sudo` asks again in that popup.
+
+Limits:
+
+- With `timestamp_timeout=0`, `sudo` keeps no timer, and captured elevated commands fail. Use `--no-tui`.
+- A captured script that calls `sudo` by absolute path does not use the wrapper.
+
+## External tools
 
 External tools run in a private pseudoterminal displayed inside a popup. Their output, cursor movement, choices, and password echo settings stay inside that pane. Keyboard input and paste go to the tool. Resizing updates the pane and its pseudoterminal.
 
