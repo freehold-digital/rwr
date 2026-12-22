@@ -43,8 +43,8 @@ func TestJournal_RecordsAppliesOnly(t *testing.T) {
 	}
 }
 
-// fileJournalIdentity hashes the applied target so uninstall can hash-guard
-// the delete.
+// fileJournalIdentity hashes the applied target so `rwr status` can tell an
+// unchanged file from a modified one.
 func TestFileJournalIdentity(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "out.txt")

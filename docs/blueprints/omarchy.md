@@ -190,10 +190,8 @@ with an error. Omitting a declaration never removes it. Ordinary journal entries
 contain identities and outcomes, not plugin option maps or whole configuration
 files. Previous configuration contents are stored separately with mode 0600.
 
-Generic `rwr uninstall` lists configuration changes as not automatically
-reversible. Use explicit desired-state changes to restore settings, stock
-activation or routing. RWR does not guess old values or delete shared
-configuration.
+To restore settings, stock activation or routing, declare the desired state
+explicitly. RWR does not guess old values or delete shared configuration.
 
 The adapter targets the installed Omarchy plugin
 catalog/list/validate, enable/disable/clone/remove, theme and default command
