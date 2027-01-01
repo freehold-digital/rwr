@@ -3,7 +3,7 @@ module github.com/freehold-digital/rwr
 go 1.27.5
 
 require (
-	charm.land/bubbletea/v2 v2.4.1
+	charm.land/bubbletea/v2 v2.4.2
 	charm.land/cvt v1.0.1
 	charm.land/huh/v2 v2.0.3
 	charm.land/lipgloss/v2 v2.1.1
@@ -12,7 +12,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/catppuccin/go v0.3.0
 	github.com/charmbracelet/harmonica v0.2.0
-	github.com/charmbracelet/ultraviolet v0.0.0-20261216112014-4a8c41abade1
+	github.com/charmbracelet/ultraviolet v0.0.0-20261229025949-248a43a2084f
 	github.com/charmbracelet/x/ansi v0.12.3
 	github.com/charmbracelet/x/conpty v0.2.0
 	github.com/creack/pty v1.1.24
