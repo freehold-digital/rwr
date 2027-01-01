@@ -6,7 +6,7 @@ require (
 	charm.land/bubbletea/v2 v2.4.2
 	charm.land/cvt v1.0.1
 	charm.land/huh/v2 v2.0.3
-	charm.land/lipgloss/v2 v2.1.1
+	charm.land/lipgloss/v2 v2.1.2
 	charm.land/log/v2 v2.0.1
 	cuelang.org/go v0.18.1
 	github.com/BurntSushi/toml v1.6.0
