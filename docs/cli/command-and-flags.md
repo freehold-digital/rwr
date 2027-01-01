@@ -111,14 +111,6 @@ RWR refreshes the marker on success and honors `--dry-run`. If the tree has no b
 Show desired-vs-actual drift without applying anything. Read-only, never
 elevates, exits 1 on drift. See [Run records](../state.md).
 
-### `rwr uninstall`
-
-Reverse only what recorded runs applied. Without a run record, the command refuses to run. It prints the list of non-reversible changes before confirmation. `--yes` skips the prompt. See [Run records](../state.md).
-
-| Flag | Description |
-|------|-------------|
-| `--yes` | Skip the confirmation prompt |
-
 ### `rwr validate`
 
 Check the RWR blueprints and the provider configurations.

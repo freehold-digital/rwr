@@ -47,8 +47,8 @@ func (p *progress) item(provider, name, action string, status types.Status, deta
 	p.itemIdentity(provider, name, action, status, detail, dur, nil)
 }
 
-// itemIdentity is item with extra journal identity - the fields a later
-// uninstall needs to find the thing again (a file's dest and sha256, a git
+// itemIdentity is item with extra journal identity - the fields `rwr status`
+// needs to find the thing again (a file's dest and sha256, a git
 // checkout's target). provider+name always land in the identity.
 func (p *progress) itemIdentity(provider, name, action string, status types.Status, detail string, dur time.Duration, identity map[string]string) {
 	p.done[provider]++

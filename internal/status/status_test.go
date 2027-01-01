@@ -165,6 +165,54 @@ func TestRowsClassification(t *testing.T) {
 	}
 }
 
+// Journals written before v0.8.0 can hold reverse events from `rwr uninstall`.
+// rwr no longer writes them, but a resource such an event removed must not
+// come back as stale, and an apply after the reversal must count again.
+func TestRowsHonorRecordedReversal(t *testing.T) {
+	t.Parallel()
+
+	apply := `{"v":2,"kind":"apply","run":"r1","processor":"files","action":"create","identity":{"name":"rc","dest":"/tmp/rwr-status-rc","sha256":"aaa"},"outcome":"ok","ok":true}`
+	reverse := `{"v":2,"kind":"reverse","run":"r2","processor":"files","identity":{"name":"rc","dest":"/tmp/rwr-status-rc","sha256":"aaa"}}`
+
+	cases := []struct {
+		name      string
+		lines     []string
+		wantStale bool
+	}{
+		{name: "reversed after the apply", lines: []string{apply, reverse}, wantStale: false},
+		{name: "applied again after the reversal", lines: []string{apply, reverse, apply}, wantStale: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			journal := state.JournalPath(dir)
+			if err := os.MkdirAll(filepath.Dir(journal), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(journal, []byte(strings.Join(tc.lines, "\n")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			applies, err := state.Applies(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// The blueprints no longer declare the file.
+			rows := Rows(&types.Plan{}, applies, NewQuerier())
+			stale := false
+			for _, row := range rows {
+				if row.Name == "rc" && row.Class == Stale {
+					stale = true
+				}
+			}
+			if stale != tc.wantStale {
+				t.Fatalf("stale = %v, want %v; rows = %+v", stale, tc.wantStale, rows)
+			}
+		})
+	}
+}
+
 // A display name is not a file identity. Two tools can both manage an
 // init.lua, and the journal entry for one path must never classify the other.
 func TestRowsMatchSameNamedFilesByDestination(t *testing.T) {

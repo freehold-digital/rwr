@@ -143,7 +143,6 @@ git checkouts, scripts, and desktop configuration.`,
 	rootCmd.AddCommand(newProfilesCmd(app))
 	rootCmd.AddCommand(newConvertCmd())
 	rootCmd.AddCommand(newStatusCmd(app))
-	rootCmd.AddCommand(newUninstallCmd(app))
 	rootCmd.AddCommand(newDiffCmd(app))
 	rootCmd.AddCommand(newCaptureCmd(app))
 

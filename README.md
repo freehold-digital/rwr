@@ -21,8 +21,8 @@ want their setup recorded somewhere better than shell history.
   such as `work`, `gaming`, or `laptop` at run time.
 - **Safe inspection.** Validate a tree and preview a run before changing the
   machine.
-- **Run records.** Inspect drift with `rwr status` and reverse supported recorded
-  changes with `rwr uninstall`.
+- **Run records.** Inspect drift between the tree and the machine with
+  `rwr status`.
 - **Credential setup on your schedule.** Finish ordinary provisioning first,
   then configure Bitwarden, the OS keyring, or GPG tasks explicitly.
 
@@ -122,7 +122,6 @@ Blueprint filenames and folders help people organize a setup. RWR can route file
 | `rwr run credentials --profile bitwarden` | Run explicit credential setup |
 | `rwr run configuration` | Apply system and desktop configuration, including Omarchy |
 | `rwr status` | Compare the desired tree with the current machine |
-| `rwr uninstall` | Reverse supported changes from the run record |
 
 Profiles are opt-in: `rwr all` without `--profile` applies only unprofiled
 entries, and naming a profile adds its entries on top (`--profile all` applies
@@ -160,7 +159,7 @@ For a specific task:
 - [Variables and templates](docs/variables.md)
 - [Credentials and Bitwarden](docs/credentials.md)
 - [Omarchy configuration tool](docs/blueprints/omarchy.md)
-- [Run records, status, and uninstall](docs/state.md)
+- [Run records and status](docs/state.md)
 - [Examples](examples/README.md)
 
 The [documentation index](docs/README.md) groups the remaining guides by goal.
