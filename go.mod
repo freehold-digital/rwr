@@ -17,7 +17,7 @@ require (
 	github.com/charmbracelet/x/conpty v0.2.0
 	github.com/creack/pty v1.1.24
 	github.com/go-git/go-git/v5 v5.19.5
-	github.com/go-viper/mapstructure/v2 v2.5.0
+	github.com/go-viper/mapstructure/v2 v2.6.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/lrstanley/bubblezone/v2 v2.0.1
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
